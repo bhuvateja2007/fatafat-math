@@ -1,0 +1,105 @@
+@import "tailwindcss";
+
+@theme {
+  --color-primary: #F6D928;
+  --color-on-primary: #090909;
+  --color-primary-container: #222222;
+  --color-on-primary-container: #F6D928;
+
+  --color-tertiary: #FFFFFF;
+  --color-on-tertiary: #090909;
+  --color-tertiary-container: #222222;
+  --color-on-tertiary-container: #FFFFFF;
+
+  --color-hard: #F6D928;
+  --color-on-hard: #090909;
+  --color-hard-container: #222222;
+  --color-on-hard-container: #F6D928;
+
+  --color-success: #30D158;
+  --color-on-success: #090909;
+  --color-success-container: #122B1A;
+  --color-on-success-container: #30D158;
+
+  --color-error: #FF453A;
+  --color-on-error: #090909;
+  --color-error-container: #2C1312;
+  --color-on-error-container: #FF6961;
+
+  --color-surface: #090909;
+  --color-surface-dim: #090909;
+  --color-surface-container-low: #171717;
+  --color-surface-container: #171717;
+  --color-surface-container-high: #222222;
+  --color-surface-container-highest: #222222;
+  --color-surface-bright: #2C2C2E;
+
+  --color-on-surface: #FFFFFF;
+  --color-on-surface-variant: #A1A1A1;
+  --color-outline: #8E8E93;
+  --color-outline-variant: #333333;
+
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: #090909;
+    color: #FFFFFF;
+    font-family: var(--font-sans);
+    -webkit-tap-highlight-color: transparent;
+    overflow-x: hidden;
+  }
+
+  body {
+    padding-top: env(safe-area-inset-top);
+    padding-bottom: env(safe-area-inset-bottom);
+    padding-left: env(safe-area-inset-left);
+    padding-right: env(safe-area-inset-right);
+  }
+}
+
+@keyframes shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
+
+@keyframes surfaceEnter {
+  from {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.animate-shake {
+  animation: shake 240ms cubic-bezier(0.25, 1, 0.5, 1);
+}
+
+.animate-surface-enter {
+  animation: surfaceEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+.reduce-motion *,
+.reduce-motion *::before,
+.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-shake,
+  .animate-surface-enter {
+    animation: none !important;
+  }
+}

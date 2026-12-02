@@ -1,0 +1,6 @@
+{
+  "name": "Fatafat Math",
+  "description": "Beat the clock and master mental math across 300 sets and 6,000 timed arithmetic challenges in Easy (10s), Normal (15s), and Hard (5s). Earn coins, unlock achievements, and become MATH HERO.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
