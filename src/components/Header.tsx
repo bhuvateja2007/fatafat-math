@@ -45,14 +45,14 @@ export function Header({ currentScreen, onNavigate }: HeaderProps) {
 
   return (
     <header className="sticky top-0 z-30 w-full bg-[#090909]/95 backdrop-blur-md border-b border-[#333333]">
-      <div className="max-w-6xl mx-auto px-5 h-16 flex items-center justify-between gap-8">
+      <div className="max-w-6xl mx-auto px-3.5 min-[360px]:px-5 h-16 flex items-center justify-between gap-4 sm:gap-8">
         {/* Zone 1: Brand Wordmark */}
         <button
           type="button"
           onClick={() => onNavigate('home')}
-          className="min-h-[40px] inline-flex items-center text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928] rounded-md"
+          className="min-h-[44px] inline-flex items-center text-base min-[360px]:text-lg font-bold tracking-tight text-white whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928] rounded-md"
         >
-          FATAFAT <span className="text-[#F6D928]">MATH</span>
+          FATAFAT <span className="text-[#F6D928] ml-1">MATH</span>
         </button>
 
         {/* Zone 2: 5 concise single-line text nav links */}
@@ -88,7 +88,7 @@ export function Header({ currentScreen, onNavigate }: HeaderProps) {
             onClick={() =>
               onNavigate(currentScreen === 'settings' ? 'profile' : 'settings')
             }
-            className="min-h-[40px] px-4 py-2 rounded-[10px] bg-[#171717] hover:bg-[#222222] border border-[#333333] text-xs font-semibold text-white inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+            className="min-h-[44px] px-3.5 sm:px-4 py-2 rounded-[10px] bg-[#171717] hover:bg-[#222222] border border-[#333333] text-xs font-semibold text-white inline-flex items-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
           >
             <Settings className="w-3.5 h-3.5 text-[#F6D928]" aria-hidden="true" />
             <span>{currentScreen === 'settings' ? 'Profile' : 'Settings'}</span>
@@ -96,10 +96,10 @@ export function Header({ currentScreen, onNavigate }: HeaderProps) {
         </div>
       </div>
 
-      {/* Mobile Navigation Strip */}
+      {/* Mobile Navigation Strip (320px-safe 6-column grid with >=44px touch targets) */}
       <nav
         aria-label="Mobile navigation"
-        className="md:hidden border-t border-[#222222] bg-[#090909] px-2"
+        className="md:hidden border-t border-[#222222] bg-[#090909] px-1 min-[360px]:px-2"
       >
         <div className="grid grid-cols-6 items-center">
           {[
@@ -130,7 +130,7 @@ export function Header({ currentScreen, onNavigate }: HeaderProps) {
                 key={item.id}
                 type="button"
                 onClick={() => onNavigate(item.id)}
-                className={`min-h-[44px] px-1 text-[11px] font-semibold whitespace-nowrap text-center border-b-2 transition-colors ${
+                className={`min-h-[44px] px-0.5 min-[360px]:px-1 text-[10.5px] min-[360px]:text-[11px] font-semibold whitespace-nowrap truncate text-center border-b-2 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
                   isActive
                     ? 'text-[#F6D928] border-[#F6D928]'
                     : 'text-[#A1A1A1] border-transparent hover:text-white'

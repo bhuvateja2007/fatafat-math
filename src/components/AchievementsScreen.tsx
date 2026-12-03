@@ -62,7 +62,7 @@ export function AchievementsScreen({ stats }: AchievementsScreenProps) {
                 type="button"
                 onClick={() => setFilter(tab.id)}
                 aria-pressed={active}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-[8px] text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[44px] px-3.5 py-2 rounded-[8px] text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-[#F6D928] text-[#090909]'
                     : 'text-[#A1A1A1] hover:text-white'

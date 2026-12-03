@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   Check,
@@ -7,7 +7,7 @@ import {
   Play,
   Timer,
 } from 'lucide-react';
-import { Difficulty, LifetimeStats } from '../types/math';
+import { Difficulty, LifetimeStats, SetProgressRecord } from '../types/math';
 import {
   COINS_PER_COMPLETED_SET,
   DIFFICULTY_CONFIGS,
@@ -26,6 +26,98 @@ interface ProgressionMapScreenProps {
 
 type TierFilter = 'all' | '1-25' | '26-50' | '51-75' | '76-100';
 
+interface SetNodeCardProps {
+  setNum: number;
+  difficultyLabel: string;
+  difficulty: Difficulty;
+  record?: SetProgressRecord;
+  unlockedSet: number;
+  onSelectSet: (difficulty: Difficulty, setNumber: number) => void;
+}
+
+const SetNodeCard = memo(function SetNodeCard({
+  setNum,
+  difficultyLabel,
+  difficulty,
+  record,
+  unlockedSet,
+  onSelectSet,
+}: SetNodeCardProps) {
+  const isCompleted = Boolean(record?.completed);
+  const isUnlocked = setNum <= unlockedSet || isCompleted;
+  const isFrontier = setNum === unlockedSet && !isCompleted;
+
+  return (
+    <button
+      type="button"
+      disabled={!isUnlocked}
+      onClick={() => isUnlocked && onSelectSet(difficulty, setNum)}
+      aria-label={`${difficultyLabel} Set ${setNum}, ${
+        isCompleted
+          ? `Completed, best accuracy ${record?.bestAccuracy ?? 100}%`
+          : isUnlocked
+            ? 'Unlocked, ready to play'
+            : 'Locked, complete previous set to unlock'
+      }`}
+      className={`min-h-[88px] p-3 rounded-[14px] border flex flex-col justify-between text-left transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
+        isFrontier
+          ? 'bg-[#222222] border-[#F6D928] text-white'
+          : isCompleted
+            ? 'bg-[#171717] border-[#30D158]/60 hover:border-[#F6D928] text-white'
+            : isUnlocked
+              ? 'bg-[#171717] border-[#333333] hover:bg-[#222222] text-white'
+              : 'bg-[#0F0F0F] border-[#222222] text-[#A1A1A1]/50 cursor-not-allowed'
+      }`}
+    >
+      <div className="flex items-center justify-between w-full">
+        <span className="font-mono text-xs font-bold tabular-nums">
+          #{String(setNum).padStart(2, '0')}
+        </span>
+        {isCompleted ? (
+          <Check className="w-3.5 h-3.5 text-[#30D158]" aria-hidden="true" />
+        ) : isUnlocked ? (
+          <Play
+            className="w-3.5 h-3.5 text-[#F6D928] fill-current"
+            aria-hidden="true"
+          />
+        ) : (
+          <Lock className="w-3.5 h-3.5 text-[#8E8E93]/60" aria-hidden="true" />
+        )}
+      </div>
+
+      <div className="flex flex-col gap-0.5 pt-2">
+        {isCompleted ? (
+          <>
+            <span className="font-mono text-xs font-bold text-[#30D158] tabular-nums">
+              {record?.bestAccuracy ?? 100}%
+            </span>
+            <span className="text-[10px] text-[#A1A1A1] tabular-nums">
+              Claimed 5c
+            </span>
+          </>
+        ) : isUnlocked ? (
+          <>
+            <span className="text-xs font-bold text-[#F6D928]">Play</span>
+            <span className="text-[10px] text-[#A1A1A1] inline-flex items-center gap-0.5 tabular-nums">
+              <Coins className="w-2.5 h-2.5 text-[#F6D928]" aria-hidden="true" />
+              <span>+5 Coins</span>
+            </span>
+          </>
+        ) : (
+          <>
+            <span className="text-[11px] font-semibold text-[#8E8E93]/70">
+              Locked
+            </span>
+            <span className="text-[10px] text-[#8E8E93]/50 tabular-nums">
+              20 Qs
+            </span>
+          </>
+        )}
+      </div>
+    </button>
+  );
+});
+
 export function ProgressionMapScreen({
   difficulty,
   stats,
@@ -40,31 +132,33 @@ export function ProgressionMapScreen({
   const completedMap = stats.completedSets[difficulty] || {};
   const progressPct = Math.round((completedCount / SETS_PER_DIFFICULTY) * 100);
 
-  const allSets = Array.from({ length: SETS_PER_DIFFICULTY }, (_, i) => i + 1);
-  const filteredSets = allSets.filter((s) => {
-    if (tierFilter === '1-25') return s >= 1 && s <= 25;
-    if (tierFilter === '26-50') return s >= 26 && s <= 50;
-    if (tierFilter === '51-75') return s >= 51 && s <= 75;
-    if (tierFilter === '76-100') return s >= 76 && s <= 100;
-    return true;
-  });
+  const filteredSets = useMemo(() => {
+    const allSets = Array.from({ length: SETS_PER_DIFFICULTY }, (_, i) => i + 1);
+    return allSets.filter((s) => {
+      if (tierFilter === '1-25') return s >= 1 && s <= 25;
+      if (tierFilter === '26-50') return s >= 26 && s <= 50;
+      if (tierFilter === '51-75') return s >= 51 && s <= 75;
+      if (tierFilter === '76-100') return s >= 76 && s <= 100;
+      return true;
+    });
+  }, [tierFilter]);
 
   return (
-    <div className="max-w-6xl mx-auto px-5 py-8 md:py-10 flex flex-col gap-8 animate-surface-enter">
+    <div className="max-w-6xl mx-auto app-page-container flex flex-col gap-6 sm:gap-8 animate-surface-enter">
       {/* Top Navigation & Difficulty Switcher */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
         <button
           type="button"
           onClick={onBackToJourneys}
-          className="min-h-[40px] self-start px-3 py-1.5 -ml-2 rounded-[10px] text-xs font-semibold text-[#A1A1A1] hover:text-white hover:bg-[#171717] inline-flex items-center gap-1.5 transition-colors"
+          className="min-h-[44px] self-start px-3 py-2 -ml-2 rounded-[10px] text-xs font-semibold text-[#A1A1A1] hover:text-white hover:bg-[#171717] inline-flex items-center gap-1.5 transition-colors"
         >
           <ArrowLeft className="w-4 h-4" aria-hidden="true" />
           <span>All Difficulty Journeys</span>
         </button>
 
-        {/* Segmented Switcher for Easy / Normal / Hard Progression Maps */}
+        {/* Segmented Switcher for Easy / Normal / Hard Progression Maps (44px touch targets) */}
         <div
-          className="inline-flex items-center gap-1 p-1 rounded-[12px] bg-[#171717] border border-[#333333] self-start sm:self-auto"
+          className="flex flex-wrap items-center gap-1 p-1 rounded-[12px] bg-[#171717] border border-[#333333] self-start sm:self-auto"
           role="group"
           aria-label="Switch progression map difficulty"
         >
@@ -77,7 +171,7 @@ export function ProgressionMapScreen({
                 type="button"
                 onClick={() => onSwitchDifficulty(d)}
                 aria-pressed={active}
-                className={`min-h-[36px] px-3.5 py-1.5 rounded-[8px] text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
+                className={`min-h-[44px] px-3 sm:px-3.5 py-2 rounded-[8px] text-xs font-bold whitespace-nowrap shrink-0 transition-colors ${
                   active
                     ? 'bg-[#F6D928] text-[#090909]'
                     : 'text-[#A1A1A1] hover:text-white'
@@ -91,9 +185,9 @@ export function ProgressionMapScreen({
       </div>
 
       {/* Progression Map Hero Header */}
-      <section className="bg-[#171717] border border-[#333333] rounded-[20px] p-6 md:p-8 flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+      <section className="bg-[#171717] border border-[#333333] rounded-[20px] app-surface-card flex flex-col lg:flex-row lg:items-center justify-between gap-6">
         <div className="flex flex-col gap-3 max-w-2xl">
-          <div className="flex items-center gap-2 text-xs font-semibold text-[#A1A1A1]">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs font-semibold text-[#A1A1A1]">
             <span className="text-[#F6D928] uppercase tracking-wider">
               {config.label} Progression Map
             </span>
@@ -105,7 +199,7 @@ export function ProgressionMapScreen({
             <span>{config.timeLimitSec}s / Question</span>
           </div>
 
-          <h1 className="text-2xl md:text-3xl font-bold text-white tracking-tight">
+          <h1 className="text-xl sm:text-2xl md:text-3xl font-bold text-white tracking-tight">
             {config.label} Journey — {completedCount} of {SETS_PER_DIFFICULTY} Sets Completed
           </h1>
 
@@ -120,7 +214,7 @@ export function ProgressionMapScreen({
                 style={{ width: `${progressPct}%` }}
               />
             </div>
-            <div className="flex items-center justify-between text-xs text-[#A1A1A1] font-mono tabular-nums">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-[#A1A1A1] font-mono tabular-nums">
               <span>{completedCount * QUESTIONS_PER_SET} / 2,000 Questions Mastered</span>
               <span className="text-[#F6D928] font-bold">
                 {completedCount * COINS_PER_COMPLETED_SET} / 500 Coins
@@ -130,7 +224,7 @@ export function ProgressionMapScreen({
         </div>
 
         {/* Frontier Launch Card */}
-        <div className="bg-[#222222] border border-[#333333] rounded-[16px] p-5 flex flex-col gap-3 lg:min-w-[260px] shrink-0">
+        <div className="bg-[#222222] border border-[#333333] rounded-[16px] p-4 sm:p-5 flex flex-col gap-3 lg:min-w-[260px] shrink-0">
           <div className="flex items-center justify-between">
             <span className="text-xs font-semibold text-[#A1A1A1]">
               Active Frontier
@@ -151,7 +245,7 @@ export function ProgressionMapScreen({
           <button
             type="button"
             onClick={() => onSelectSet(difficulty, unlockedSet)}
-            className="min-h-[46px] w-full px-5 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] font-bold text-sm inline-flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.98] transition-all"
+            className="min-h-[48px] w-full px-5 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] font-bold text-sm inline-flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.98] transition-all"
           >
             <Play className="w-4 h-4 fill-current" aria-hidden="true" />
             <span>Continue Set #{unlockedSet}</span>
@@ -182,7 +276,7 @@ export function ProgressionMapScreen({
                 type="button"
                 onClick={() => setTierFilter(f.id)}
                 aria-pressed={active}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-[10px] text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                className={`min-h-[44px] px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                   active
                     ? 'bg-[#222222] border-[#F6D928] text-[#F6D928]'
                     : 'bg-[#171717] border-[#333333] text-[#A1A1A1] hover:text-white'
@@ -194,7 +288,7 @@ export function ProgressionMapScreen({
           })}
         </div>
 
-        <div className="flex items-center gap-4 text-xs text-[#A1A1A1]">
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-[#A1A1A1]">
           <span className="inline-flex items-center gap-1.5">
             <Check className="w-3.5 h-3.5 text-[#30D158]" aria-hidden="true" />
             <span>Completed (+5 Coins)</span>
@@ -215,93 +309,19 @@ export function ProgressionMapScreen({
       {/* 100-Set Progression Nodes Grid */}
       <section
         aria-label={`${config.label} 100-set progression grid`}
-        className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-10 gap-3"
+        className="grid grid-cols-2 min-[380px]:grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-10 gap-2.5 sm:gap-3"
       >
-        {filteredSets.map((setNum) => {
-          const record = completedMap[setNum];
-          const isCompleted = Boolean(record?.completed);
-          const isUnlocked = setNum <= unlockedSet || isCompleted;
-          const isFrontier = setNum === unlockedSet && !isCompleted;
-
-          return (
-            <button
-              key={setNum}
-              type="button"
-              disabled={!isUnlocked}
-              onClick={() => isUnlocked && onSelectSet(difficulty, setNum)}
-              aria-label={`${config.label} Set ${setNum}, ${
-                isCompleted
-                  ? `Completed, best accuracy ${record.bestAccuracy}%`
-                  : isUnlocked
-                    ? 'Unlocked, ready to play'
-                    : 'Locked, complete previous set to unlock'
-              }`}
-              className={`min-h-[88px] p-3 rounded-[14px] border flex flex-col justify-between text-left transition-all focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
-                isFrontier
-                  ? 'bg-[#222222] border-[#F6D928] text-white shadow-sm'
-                  : isCompleted
-                    ? 'bg-[#171717] border-[#30D158]/60 hover:border-[#F6D928] text-white'
-                    : isUnlocked
-                      ? 'bg-[#171717] border-[#333333] hover:bg-[#222222] text-white'
-                      : 'bg-[#0F0F0F] border-[#222222] text-[#A1A1A1]/50 cursor-not-allowed'
-              }`}
-            >
-              <div className="flex items-center justify-between w-full">
-                <span className="font-mono text-xs font-bold tabular-nums">
-                  #{String(setNum).padStart(2, '0')}
-                </span>
-                {isCompleted ? (
-                  <Check
-                    className="w-3.5 h-3.5 text-[#30D158]"
-                    aria-hidden="true"
-                  />
-                ) : isUnlocked ? (
-                  <Play
-                    className="w-3.5 h-3.5 text-[#F6D928] fill-current"
-                    aria-hidden="true"
-                  />
-                ) : (
-                  <Lock
-                    className="w-3.5 h-3.5 text-[#8E8E93]/60"
-                    aria-hidden="true"
-                  />
-                )}
-              </div>
-
-              <div className="flex flex-col gap-0.5 pt-2">
-                {isCompleted ? (
-                  <>
-                    <span className="font-mono text-xs font-bold text-[#30D158] tabular-nums">
-                      {record.bestAccuracy}%
-                    </span>
-                    <span className="text-[10px] text-[#A1A1A1] tabular-nums">
-                      Claimed 5c
-                    </span>
-                  </>
-                ) : isUnlocked ? (
-                  <>
-                    <span className="text-xs font-bold text-[#F6D928]">
-                      Play
-                    </span>
-                    <span className="text-[10px] text-[#A1A1A1] inline-flex items-center gap-0.5 tabular-nums">
-                      <Coins className="w-2.5 h-2.5 text-[#F6D928]" aria-hidden="true" />
-                      <span>+5 Coins</span>
-                    </span>
-                  </>
-                ) : (
-                  <>
-                    <span className="text-[11px] font-semibold text-[#8E8E93]/70">
-                      Locked
-                    </span>
-                    <span className="text-[10px] text-[#8E8E93]/50 tabular-nums">
-                      20 Qs
-                    </span>
-                  </>
-                )}
-              </div>
-            </button>
-          );
-        })}
+        {filteredSets.map((setNum) => (
+          <SetNodeCard
+            key={setNum}
+            setNum={setNum}
+            difficultyLabel={config.label}
+            difficulty={difficulty}
+            record={completedMap[setNum]}
+            unlockedSet={unlockedSet}
+            onSelectSet={onSelectSet}
+          />
+        ))}
       </section>
     </div>
   );

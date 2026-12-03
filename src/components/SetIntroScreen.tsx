@@ -61,17 +61,17 @@ export function SetIntroScreen({
   const isReplay = Boolean(existingRecord?.completed);
 
   return (
-    <div className="max-w-3xl mx-auto px-5 py-8 md:py-12 flex flex-col gap-6 animate-surface-enter">
+    <div className="max-w-3xl mx-auto app-page-container flex flex-col gap-6 animate-surface-enter">
       <button
         type="button"
         onClick={onBackToMap}
-        className="min-h-[40px] self-start px-3 py-1.5 -ml-2 rounded-[10px] text-xs font-semibold text-[#A1A1A1] hover:text-white hover:bg-[#171717] inline-flex items-center gap-1.5 transition-colors"
+        className="min-h-[44px] self-start px-3 py-2 -ml-2 rounded-[10px] text-xs font-semibold text-[#A1A1A1] hover:text-white hover:bg-[#171717] inline-flex items-center gap-1.5 transition-colors"
       >
         <ArrowLeft className="w-4 h-4" aria-hidden="true" />
         <span>Back to {config.label} Progression Map</span>
       </button>
 
-      <section className="bg-[#171717] border border-[#333333] rounded-[20px] p-6 md:p-8 flex flex-col gap-6">
+      <section className="bg-[#171717] border border-[#333333] rounded-[20px] app-surface-card flex flex-col gap-6">
         {/* Header Lockup */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-5 border-b border-[#333333]">
           <div className="flex flex-col gap-1">
@@ -85,37 +85,37 @@ export function SetIntroScreen({
 
           {isReplay ? (
             <div className="px-3.5 py-2 rounded-[12px] bg-[#122B1A] border border-[#30D158]/40 text-xs font-semibold text-[#30D158] inline-flex items-center gap-2 self-start sm:self-auto">
-              <CheckCircle2 className="w-4 h-4" aria-hidden="true" />
+              <CheckCircle2 className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>Completed · Replay Mode (5 Coins Already Claimed)</span>
             </div>
           ) : (
             <div className="px-3.5 py-2 rounded-[12px] bg-[#222222] border border-[#F6D928] text-xs font-bold text-[#F6D928] inline-flex items-center gap-2 self-start sm:self-auto">
-              <Coins className="w-4 h-4" aria-hidden="true" />
+              <Coins className="w-4 h-4 shrink-0" aria-hidden="true" />
               <span>+{COINS_PER_COMPLETED_SET} Coins on First Completion</span>
             </div>
           )}
         </div>
 
         {/* 4 Key Set Parameters */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-          <div className="bg-[#222222] rounded-[14px] p-4 flex flex-col gap-1">
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 sm:gap-3.5">
+          <div className="bg-[#222222] rounded-[14px] p-3.5 sm:p-4 flex flex-col gap-1">
             <span className="text-xs text-[#A1A1A1]">Question Count</span>
-            <span className="font-mono text-xl font-bold text-white tabular-nums">
+            <span className="font-mono text-lg sm:text-xl font-bold text-white tabular-nums">
               {QUESTIONS_PER_SET} Qs
             </span>
           </div>
 
-          <div className="bg-[#222222] rounded-[14px] p-4 flex flex-col gap-1">
+          <div className="bg-[#222222] rounded-[14px] p-3.5 sm:p-4 flex flex-col gap-1">
             <span className="text-xs text-[#A1A1A1]">Time per Question</span>
-            <span className="font-mono text-xl font-bold text-[#F6D928] tabular-nums inline-flex items-center gap-1">
+            <span className="font-mono text-lg sm:text-xl font-bold text-[#F6D928] tabular-nums inline-flex items-center gap-1">
               <Timer className="w-4 h-4" aria-hidden="true" />
               <span>{config.timeLimitSec}s</span>
             </span>
           </div>
 
-          <div className="bg-[#222222] rounded-[14px] p-4 flex flex-col gap-1">
+          <div className="bg-[#222222] rounded-[14px] p-3.5 sm:p-4 flex flex-col gap-1">
             <span className="text-xs text-[#A1A1A1]">Pass Standard</span>
-            <span className="font-mono text-xl font-bold text-white tabular-nums">
+            <span className="font-mono text-lg sm:text-xl font-bold text-white tabular-nums">
               {PASS_PERCENTAGE_THRESHOLD}%{' '}
               <span className="text-xs font-normal text-[#A1A1A1]">
                 ({MIN_CORRECT_TO_PASS}/{QUESTIONS_PER_SET})
@@ -123,9 +123,9 @@ export function SetIntroScreen({
             </span>
           </div>
 
-          <div className="bg-[#222222] rounded-[14px] p-4 flex flex-col gap-1">
+          <div className="bg-[#222222] rounded-[14px] p-3.5 sm:p-4 flex flex-col gap-1">
             <span className="text-xs text-[#A1A1A1]">Set Reward</span>
-            <span className="font-mono text-xl font-bold text-[#F6D928] tabular-nums">
+            <span className="font-mono text-lg sm:text-xl font-bold text-[#F6D928] tabular-nums">
               {isReplay ? '0 New' : `+${COINS_PER_COMPLETED_SET} Coins`}
             </span>
           </div>
@@ -170,7 +170,7 @@ export function SetIntroScreen({
                     type="button"
                     onClick={() => onChangeOperation(op)}
                     aria-pressed={selected}
-                    className={`min-h-[40px] px-3.5 py-1.5 rounded-[10px] text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
+                    className={`min-h-[44px] px-3.5 py-2 rounded-[10px] text-xs font-semibold border transition-colors whitespace-nowrap shrink-0 ${
                       selected
                         ? 'bg-[#F6D928] text-[#090909] border-[#F6D928]'
                         : 'bg-[#090909] text-[#A1A1A1] border-[#333333] hover:text-white'

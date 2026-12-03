@@ -8,6 +8,7 @@ import {
   Flame,
   Shield,
   Target,
+  X,
   Zap,
 } from 'lucide-react';
 import {
@@ -53,6 +54,9 @@ const OPERATIONS_LIST: SpecificOperation[] = [
 export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
   const [editingName, setEditingName] = useState(false);
   const [nameInput, setNameInput] = useState(stats.profile.displayName);
+  const [validationMessage, setValidationMessage] = useState<string | null>(
+    null,
+  );
 
   const rankTitle = getPlayerRankTitle(stats);
   const totalSets = getTotalCompletedSets(stats);
@@ -66,19 +70,26 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
 
   const handleSaveName = () => {
     const trimmed = nameInput.trim();
-    if (trimmed.length > 0) {
-      onUpdateProfile({ displayName: trimmed.slice(0, 28) });
-    } else {
-      setNameInput(stats.profile.displayName);
+    if (trimmed.length === 0) {
+      setValidationMessage('Enter a valid name (1–28 characters).');
+      return;
     }
+    onUpdateProfile({ displayName: trimmed.slice(0, 28) });
+    setValidationMessage(null);
+    setEditingName(false);
+  };
+
+  const handleCancelEdit = () => {
+    setNameInput(stats.profile.displayName);
+    setValidationMessage(null);
     setEditingName(false);
   };
 
   return (
-    <div className="max-w-5xl mx-auto px-5 py-8 md:py-10 flex flex-col gap-8 animate-surface-enter">
+    <div className="max-w-5xl mx-auto app-page-container flex flex-col gap-6 sm:gap-8 animate-surface-enter">
       {/* Player Identity Card */}
-      <section className="bg-[#171717] border border-[#333333] rounded-[20px] p-6 md:p-8 flex flex-col md:flex-row md:items-center justify-between gap-6">
-        <div className="flex items-center gap-5">
+      <section className="bg-[#171717] border border-[#333333] rounded-[20px] app-surface-card flex flex-col lg:flex-row lg:items-center justify-between gap-6">
+        <div className="flex flex-col sm:flex-row sm:items-start gap-4 sm:gap-5 flex-1 min-w-0">
           <div className="w-16 h-16 rounded-[18px] bg-[#222222] border-2 border-[#F6D928] flex items-center justify-center shrink-0">
             <ActiveAvatarIcon
               className="w-8 h-8 text-[#F6D928]"
@@ -86,26 +97,28 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
             />
           </div>
 
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5 flex-1 min-w-0">
             <span className="text-xs font-bold text-[#F6D928] tracking-widest uppercase">
               {rankTitle}
             </span>
 
             {!editingName ? (
-              <div className="flex items-center gap-2.5">
-                <h1 className="text-2xl md:text-3xl font-bold text-white tracking-tight">
+              <div className="flex flex-wrap items-center gap-3">
+                <h1 className="text-2xl md:text-3xl font-bold text-white tracking-tight break-words">
                   {stats.profile.displayName}
                 </h1>
                 <button
                   type="button"
                   onClick={() => {
                     setNameInput(stats.profile.displayName);
+                    setValidationMessage(null);
                     setEditingName(true);
                   }}
                   aria-label="Edit player display name"
-                  className="min-h-[34px] min-w-[34px] rounded-lg bg-[#222222] hover:bg-[#2C2C2E] text-[#A1A1A1] hover:text-white flex items-center justify-center transition-colors"
+                  className="min-h-[44px] px-3.5 py-2 rounded-[10px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-xs font-semibold text-[#A1A1A1] hover:text-white inline-flex items-center gap-1.5 transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
                 >
-                  <Edit3 className="w-3.5 h-3.5" aria-hidden="true" />
+                  <Edit3 className="w-3.5 h-3.5 text-[#F6D928]" aria-hidden="true" />
+                  <span>Edit Name</span>
                 </button>
               </div>
             ) : (
@@ -114,24 +127,82 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
                   e.preventDefault();
                   handleSaveName();
                 }}
-                className="flex items-center gap-2"
+                className="w-full max-w-md flex flex-col gap-2.5 pt-1"
+                noValidate
               >
+                <div className="flex items-center justify-between gap-2">
+                  <label
+                    htmlFor="profile-display-name-input"
+                    className="text-xs font-semibold text-white"
+                  >
+                    Challenger Display Name
+                  </label>
+                  <span className="font-mono text-[11px] text-[#A1A1A1] tabular-nums">
+                    {nameInput.trim().length}/28
+                  </span>
+                </div>
+
                 <input
+                  id="profile-display-name-input"
                   type="text"
+                  inputMode="text"
+                  autoComplete="nickname"
                   value={nameInput}
-                  onChange={(e) => setNameInput(e.target.value)}
+                  onChange={(e) => {
+                    setNameInput(e.target.value);
+                    if (validationMessage) setValidationMessage(null);
+                  }}
+                  onFocus={(e) => {
+                    try {
+                      e.currentTarget.scrollIntoView({
+                        block: 'center',
+                        behavior: 'smooth',
+                      });
+                    } catch {
+                      // Ignore older WebView scrollIntoView options
+                    }
+                  }}
                   maxLength={28}
+                  placeholder="Enter your challenger name..."
                   aria-label="Player display name"
-                  className="min-h-[38px] px-3 py-1.5 rounded-[10px] bg-[#090909] border border-[#F6D928] text-sm font-bold text-white focus:outline-none"
+                  aria-invalid={Boolean(validationMessage)}
+                  className="w-full min-h-[48px] px-4 py-2.5 rounded-[12px] bg-[#090909] border border-[#F6D928] text-base font-bold text-white placeholder:text-[#A1A1A1]/60 focus:outline-2 focus:outline-[#F6D928]/40"
                   autoFocus
                 />
-                <button
-                  type="submit"
-                  className="min-h-[38px] px-3.5 py-1.5 rounded-[10px] bg-[#F6D928] text-[#090909] text-xs font-bold inline-flex items-center gap-1"
+
+                {/* Fixed-height validation / helper text prevents layout shift */}
+                <div
+                  className="min-h-[20px] flex items-center text-xs leading-tight"
+                  role={validationMessage ? 'alert' : undefined}
                 >
-                  <Check className="w-3.5 h-3.5" aria-hidden="true" />
-                  <span>Save</span>
-                </button>
+                  {validationMessage ? (
+                    <span className="text-[#FF6961] font-semibold">
+                      {validationMessage}
+                    </span>
+                  ) : (
+                    <span className="text-[#A1A1A1]">
+                      1–28 characters · Saved on this device
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <button
+                    type="submit"
+                    className="min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] text-xs font-bold inline-flex items-center justify-center gap-1.5 hover:brightness-105 transition-all"
+                  >
+                    <Check className="w-4 h-4" aria-hidden="true" />
+                    <span>Save Name</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleCancelEdit}
+                    className="min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                    <span>Cancel</span>
+                  </button>
+                </div>
               </form>
             )}
 
@@ -141,12 +212,16 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
           </div>
         </div>
 
-        {/* Emblem Selector */}
-        <div className="flex flex-col gap-2">
+        {/* Emblem Selector (46x46px touch targets with wrap for 320px screens) */}
+        <div className="flex flex-col gap-2.5 shrink-0">
           <span className="text-xs font-semibold text-[#A1A1A1]">
             Choose Emblem
           </span>
-          <div className="flex items-center gap-2">
+          <div
+            className="flex flex-wrap items-center gap-2"
+            role="group"
+            aria-label="Choose profile emblem"
+          >
             {AVATAR_OPTIONS.map(({ id, label, Icon }) => {
               const selected = stats.profile.avatarId === id;
               return (
@@ -156,7 +231,7 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
                   onClick={() => onUpdateProfile({ avatarId: id })}
                   aria-label={`Select ${label} emblem`}
                   aria-pressed={selected}
-                  className={`w-10 h-10 rounded-[10px] border flex items-center justify-center transition-colors ${
+                  className={`min-h-[46px] min-w-[46px] rounded-[12px] border flex items-center justify-center transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
                     selected
                       ? 'bg-[#222222] border-[#F6D928] text-[#F6D928]'
                       : 'bg-[#090909] border-[#333333] text-[#A1A1A1] hover:text-white'
@@ -171,40 +246,40 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
       </section>
 
       {/* 4 Career KPIs */}
-      <section className="grid grid-cols-2 md:grid-cols-4 gap-4">
-        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-5 flex flex-col gap-1">
+      <section className="grid grid-cols-2 md:grid-cols-4 gap-3.5 sm:gap-4">
+        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-4 sm:p-5 flex flex-col gap-1">
           <span className="text-xs font-semibold text-[#A1A1A1]">
             Total Coins
           </span>
-          <span className="font-mono text-2xl font-bold text-[#F6D928] tabular-nums inline-flex items-center gap-1.5">
-            <Coins className="w-5 h-5" aria-hidden="true" />
+          <span className="font-mono text-xl sm:text-2xl font-bold text-[#F6D928] tabular-nums inline-flex items-center gap-1.5">
+            <Coins className="w-5 h-5 shrink-0" aria-hidden="true" />
             <span>{stats.coins.toLocaleString()}</span>
           </span>
         </div>
 
-        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-5 flex flex-col gap-1">
+        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-4 sm:p-5 flex flex-col gap-1">
           <span className="text-xs font-semibold text-[#A1A1A1]">
             Lifetime Accuracy
           </span>
-          <span className="font-mono text-2xl font-bold text-[#30D158] tabular-nums">
+          <span className="font-mono text-xl sm:text-2xl font-bold text-[#30D158] tabular-nums">
             {stats.totalGames > 0 ? `${overallAccuracy}%` : '—'}
           </span>
         </div>
 
-        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-5 flex flex-col gap-1">
+        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-4 sm:p-5 flex flex-col gap-1">
           <span className="text-xs font-semibold text-[#A1A1A1]">
             Best Answer Streak
           </span>
-          <span className="font-mono text-2xl font-bold text-white tabular-nums">
+          <span className="font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
             {stats.bestStreakOverall}
           </span>
         </div>
 
-        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-5 flex flex-col gap-1">
+        <div className="bg-[#171717] border border-[#333333] rounded-[16px] p-4 sm:p-5 flex flex-col gap-1">
           <span className="text-xs font-semibold text-[#A1A1A1]">
             Fastest Solve
           </span>
-          <span className="font-mono text-2xl font-bold text-white tabular-nums">
+          <span className="font-mono text-xl sm:text-2xl font-bold text-white tabular-nums">
             {stats.fastestQuestionMs !== null
               ? `${(stats.fastestQuestionMs / 1000).toFixed(2)}s`
               : '—'}
@@ -214,11 +289,11 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
 
       {/* Journey Records & Operation Mastery */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-        <section className="lg:col-span-5 bg-[#171717] border border-[#333333] rounded-[16px] p-6 flex flex-col gap-4">
+        <section className="lg:col-span-5 bg-[#171717] border border-[#333333] rounded-[16px] p-5 sm:p-6 flex flex-col gap-4">
           <h2 className="text-base font-bold text-white">
             Difficulty Journey Records
           </h2>
-          <div className="flex flex-col gap-4">
+          <div className="flex flex-col gap-3.5">
             {(['easy', 'normal', 'hard'] as Difficulty[]).map((diff) => {
               const cfg = DIFFICULTY_CONFIGS[diff];
               const done = getCompletedSetCount(stats, diff);
@@ -226,7 +301,7 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
               return (
                 <div
                   key={diff}
-                  className="p-4 rounded-[12px] bg-[#222222] border border-[#333333] flex items-center justify-between"
+                  className="p-4 rounded-[12px] bg-[#222222] border border-[#333333] flex items-center justify-between gap-3"
                 >
                   <div className="flex flex-col gap-0.5">
                     <span className="text-sm font-bold text-white">
@@ -236,7 +311,7 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
                       {done} / {SETS_PER_DIFFICULTY} Sets Completed
                     </span>
                   </div>
-                  <div className="text-right">
+                  <div className="text-right shrink-0">
                     <span className="text-[11px] text-[#A1A1A1] block">
                       Best Score
                     </span>
@@ -250,7 +325,7 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
           </div>
         </section>
 
-        <section className="lg:col-span-7 bg-[#171717] border border-[#333333] rounded-[16px] p-6 flex flex-col gap-4">
+        <section className="lg:col-span-7 bg-[#171717] border border-[#333333] rounded-[16px] p-5 sm:p-6 flex flex-col gap-4">
           <h2 className="text-base font-bold text-white">
             Accuracy & Speed by Operation
           </h2>
@@ -270,7 +345,7 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
 
               return (
                 <div key={op} className="flex flex-col gap-1.5">
-                  <div className="flex items-center justify-between text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                     <span className="font-semibold text-white">
                       {OPERATION_LABELS[op]}
                     </span>
@@ -295,7 +370,7 @@ export function ProfileScreen({ stats, onUpdateProfile }: ProfileScreenProps) {
 
       {/* Recent Set History */}
       {stats.recentSessions.length > 0 && (
-        <section className="bg-[#171717] border border-[#333333] rounded-[16px] p-6 flex flex-col gap-4">
+        <section className="bg-[#171717] border border-[#333333] rounded-[16px] p-5 sm:p-6 flex flex-col gap-4">
           <h2 className="text-base font-bold text-white">Recent Set Runs</h2>
           <div className="divide-y divide-[#262626]">
             {stats.recentSessions.slice(0, 8).map((sess) => {

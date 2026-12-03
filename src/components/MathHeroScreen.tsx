@@ -65,7 +65,7 @@ export function MathHeroScreen({
 
         {!actuallyUnlocked && (
           <div
-            className="inline-flex items-center gap-1 p-1 rounded-[12px] bg-[#171717] border border-[#333333] self-start sm:self-auto"
+            className="flex flex-wrap items-center gap-1 p-1 rounded-[12px] bg-[#171717] border border-[#333333] self-start sm:self-auto"
             role="group"
             aria-label="MATH HERO screen state view"
           >
@@ -73,7 +73,7 @@ export function MathHeroScreen({
               type="button"
               onClick={() => setViewMode('actual')}
               aria-pressed={viewMode === 'actual'}
-              className={`min-h-[34px] px-3 py-1 rounded-[8px] text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              className={`min-h-[44px] px-3 py-2 rounded-[8px] text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                 viewMode === 'actual'
                   ? 'bg-[#F6D928] text-[#090909]'
                   : 'text-[#A1A1A1] hover:text-white'
@@ -86,7 +86,7 @@ export function MathHeroScreen({
               type="button"
               onClick={() => setViewMode('preview_unlocked')}
               aria-pressed={viewMode === 'preview_unlocked'}
-              className={`min-h-[34px] px-3 py-1 rounded-[8px] text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
+              className={`min-h-[44px] px-3 py-2 rounded-[8px] text-xs font-bold inline-flex items-center gap-1.5 transition-colors ${
                 viewMode === 'preview_unlocked'
                   ? 'bg-[#F6D928] text-[#090909]'
                   : 'text-[#A1A1A1] hover:text-white'
@@ -189,7 +189,7 @@ export function MathHeroScreen({
                   <button
                     type="button"
                     onClick={() => onOpenProgressionMap(diff)}
-                    className="min-h-[38px] w-full px-3 py-1.5 rounded-[10px] bg-[#171717] hover:bg-[#090909] border border-[#333333] text-xs font-semibold text-white transition-colors"
+                    className="min-h-[44px] w-full px-3 py-2 rounded-[10px] bg-[#171717] hover:bg-[#090909] border border-[#333333] text-xs font-semibold text-white transition-colors"
                   >
                     Open {cfg.label} Map
                   </button>
@@ -228,7 +228,7 @@ export function MathHeroScreen({
               <button
                 type="button"
                 onClick={() => setViewMode('actual')}
-                className="font-bold text-white hover:text-[#F6D928] whitespace-nowrap"
+                className="min-h-[44px] px-3 py-1.5 rounded-[8px] bg-[#171717] border border-[#333333] font-bold text-white hover:text-[#F6D928] whitespace-nowrap shrink-0"
               >
                 Back to Locked Vault
               </button>

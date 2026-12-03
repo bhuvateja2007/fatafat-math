@@ -43,7 +43,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
   }, [ready, onComplete]);
 
   return (
-    <main className="min-h-screen w-full bg-[#090909] text-white px-5 py-8 flex flex-col items-center justify-between">
+    <main className="min-h-app-viewport w-full bg-[#090909] text-white app-page-container flex flex-col items-center justify-between">
       <div className="w-full max-w-5xl flex justify-end">
         <button
           type="button"
@@ -57,7 +57,7 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
 
       <div className="flex flex-col items-center text-center gap-6 my-auto animate-surface-enter">
         <div className="flex flex-col gap-2">
-          <h1 className="font-display text-[36px] leading-[40px] md:text-[48px] md:leading-[52px] font-bold text-white tracking-[-0.75px] md:tracking-[-1px]">
+          <h1 className="font-display text-[34px] leading-[38px] min-[360px]:text-[36px] min-[360px]:leading-[40px] md:text-[48px] md:leading-[52px] font-bold text-white tracking-[-0.75px] md:tracking-[-1px]">
             FATAFAT <span className="text-[#F6D928]">MATH</span>
           </h1>
           <p className="text-[12px] leading-[16px] font-semibold text-[#A1A1A1] tracking-widest uppercase">
@@ -65,25 +65,25 @@ export function SplashScreen({ onComplete }: SplashScreenProps) {
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-center gap-2 pt-2">
+        <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
           <button
             type="button"
             onClick={() => onComplete('easy')}
-            className="min-h-[40px] px-4 py-1.5 rounded-full bg-[#222222] text-white hover:bg-[#2C2C2E] transition-colors text-[12px] leading-[16px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+            className="min-h-[44px] px-4 py-2 rounded-full bg-[#222222] text-white hover:bg-[#2C2C2E] transition-colors text-[12px] leading-[16px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
           >
             Easy 10s
           </button>
           <button
             type="button"
             onClick={() => onComplete('normal')}
-            className="min-h-[40px] px-4 py-1.5 rounded-full bg-[#222222] text-[#F6D928] hover:bg-[#2C2C2E] transition-colors text-[12px] leading-[16px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+            className="min-h-[44px] px-4 py-2 rounded-full bg-[#222222] text-[#F6D928] hover:bg-[#2C2C2E] transition-colors text-[12px] leading-[16px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
           >
             Normal 15s
           </button>
           <button
             type="button"
             onClick={() => onComplete('hard')}
-            className="min-h-[40px] px-4 py-1.5 rounded-full bg-[#222222] text-[#F6D928] hover:bg-[#2C2C2E] transition-colors text-[12px] leading-[16px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+            className="min-h-[44px] px-4 py-2 rounded-full bg-[#222222] text-[#F6D928] hover:bg-[#2C2C2E] transition-colors text-[12px] leading-[16px] font-semibold whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#F6D928]"
           >
             Hard 5s
           </button>

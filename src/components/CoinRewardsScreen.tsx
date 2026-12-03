@@ -114,7 +114,7 @@ export function CoinRewardsScreen({
                   <button
                     type="button"
                     onClick={() => onOpenProgressionMap(diff)}
-                    className="text-xs font-semibold text-[#A1A1A1] hover:text-white inline-flex items-center gap-1"
+                    className="min-h-[44px] px-2 -ml-2 text-xs font-semibold text-[#A1A1A1] hover:text-white inline-flex items-center gap-1"
                   >
                     <span>View Map</span>
                     <ArrowRight className="w-3.5 h-3.5" aria-hidden="true" />
@@ -123,7 +123,7 @@ export function CoinRewardsScreen({
                   <button
                     type="button"
                     onClick={() => onLaunchNextSet(diff, frontier)}
-                    className="min-h-[36px] px-3 py-1.5 rounded-[10px] bg-[#222222] hover:bg-[#F6D928] text-white hover:text-[#090909] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+                    className="min-h-[44px] px-3.5 py-2 rounded-[10px] bg-[#222222] hover:bg-[#F6D928] text-white hover:text-[#090909] text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
                   >
                     <Play className="w-3 h-3 fill-current" aria-hidden="true" />
                     <span>Earn on Set #{frontier}</span>

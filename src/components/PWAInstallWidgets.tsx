@@ -15,7 +15,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
       <button
         type="button"
         onClick={install}
-        className={`min-h-[40px] rounded-[10px] bg-[#222222] hover:bg-[#F6D928] text-white hover:text-[#090909] border border-[#333333] hover:border-[#F6D928] font-semibold text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
+        className={`min-h-[44px] rounded-[10px] bg-[#222222] hover:bg-[#F6D928] text-white hover:text-[#090909] border border-[#333333] hover:border-[#F6D928] font-semibold text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
           compact ? 'px-3 py-1.5' : 'px-4 py-2'
         }`}
       >
@@ -31,7 +31,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
         <button
           type="button"
           onClick={() => setShowIOSModal(true)}
-          className={`min-h-[40px] rounded-[10px] bg-[#222222] hover:bg-[#2C2C2E] text-white border border-[#333333] font-semibold text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
+          className={`min-h-[44px] rounded-[10px] bg-[#222222] hover:bg-[#2C2C2E] text-white border border-[#333333] font-semibold text-xs inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
             compact ? 'px-3 py-1.5' : 'px-4 py-2'
           }`}
         >
@@ -55,7 +55,7 @@ export function PWAInstallButton({ compact = false }: { compact?: boolean }) {
                   type="button"
                   onClick={() => setShowIOSModal(false)}
                   aria-label="Close installation guide"
-                  className="min-h-[36px] min-w-[36px] rounded-lg bg-[#222222] text-[#A1A1A1] hover:text-white flex items-center justify-center"
+                  className="min-h-[44px] min-w-[44px] rounded-lg bg-[#222222] text-[#A1A1A1] hover:text-white flex items-center justify-center"
                 >
                   <X className="w-4 h-4" aria-hidden="true" />
                 </button>

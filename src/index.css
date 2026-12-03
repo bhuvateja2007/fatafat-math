@@ -39,54 +39,139 @@
   --color-outline: #8E8E93;
   --color-outline-variant: #333333;
 
-  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, sans-serif;
-  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+  --font-sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-display: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+}
+
+:root {
+  --space-page-x: clamp(0.875rem, 3.8vw, 1.5rem);
+  --space-page-y: clamp(1.25rem, 3.5vw, 2.5rem);
+  --space-card-pad: clamp(1rem, 3.5vw, 2rem);
+  --radius-card: 20px;
+  --radius-control: 12px;
+  --control-height-sm: 44px;
+  --control-height-md: 48px;
+  --control-height-lg: 54px;
+  color-scheme: dark;
 }
 
 @layer base {
-  html,
-  body {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+  }
+
+  html {
     background-color: #090909;
     color: #FFFFFF;
     font-family: var(--font-sans);
+    -webkit-text-size-adjust: 100%;
+    text-size-adjust: 100%;
     -webkit-tap-highlight-color: transparent;
     overflow-x: hidden;
   }
 
   body {
-    padding-top: env(safe-area-inset-top);
-    padding-bottom: env(safe-area-inset-bottom);
-    padding-left: env(safe-area-inset-left);
-    padding-right: env(safe-area-inset-right);
+    background-color: #090909;
+    color: #FFFFFF;
+    font-family: var(--font-sans);
+    margin: 0;
+    min-height: 100vh;
+    min-height: 100dvh;
+    overflow-x: hidden;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
+  }
+
+  /* Eliminate 300ms double-tap zoom delay on older Android WebViews & iOS Safari */
+  button,
+  [role="button"],
+  [role="switch"],
+  input,
+  select,
+  textarea,
+  a {
+    touch-action: manipulation;
+  }
+
+  /* Prevent iOS Safari automatic zoom-on-focus by enforcing >= 16px on text inputs */
+  input[type="text"],
+  input[type="search"],
+  input[type="number"],
+  textarea {
+    font-size: max(16px, 1rem);
   }
 }
 
+/* Cross-browser dynamic viewport height utility with 100vh fallback for older Android/iOS */
+.min-h-app-viewport {
+  min-height: 100vh;
+  min-height: 100svh;
+  min-height: 100dvh;
+}
+
+/* Fluid page container padding for 320px -> 1440px+ */
+.app-page-container {
+  padding-left: var(--space-page-x);
+  padding-right: var(--space-page-x);
+  padding-top: var(--space-page-y);
+  padding-bottom: var(--space-page-y);
+}
+
+.app-surface-card {
+  padding: var(--space-card-pad);
+}
+
 @keyframes shake {
-  0%, 100% { transform: translateX(0); }
-  20% { transform: translateX(-6px); }
-  40% { transform: translateX(6px); }
-  60% { transform: translateX(-4px); }
-  80% { transform: translateX(4px); }
+  0%, 100% { transform: translate3d(0, 0, 0); }
+  20% { transform: translate3d(-6px, 0, 0); }
+  40% { transform: translate3d(6px, 0, 0); }
+  60% { transform: translate3d(-4px, 0, 0); }
+  80% { transform: translate3d(4px, 0, 0); }
 }
 
 @keyframes surfaceEnter {
   from {
     opacity: 0;
-    transform: translateY(8px);
+    transform: translate3d(0, 6px, 0);
   }
   to {
     opacity: 1;
-    transform: translateY(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
 .animate-shake {
-  animation: shake 240ms cubic-bezier(0.25, 1, 0.5, 1);
+  animation: shake 220ms cubic-bezier(0.25, 1, 0.5, 1);
+  will-change: transform;
 }
 
 .animate-surface-enter {
-  animation: surfaceEnter 240ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+  animation: surfaceEnter 200ms cubic-bezier(0.22, 1, 0.36, 1) forwards;
+}
+
+/* Adaptive optimization for low-end devices (e.g., OPPO A55) */
+html[data-perf-tier="low"] .backdrop-blur-md,
+html[data-perf-tier="low"] .backdrop-blur-sm {
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}
+
+html[data-perf-tier="low"] header.sticky {
+  background-color: #090909 !important;
+}
+
+html[data-perf-tier="low"] .animate-surface-enter {
+  animation-duration: 110ms;
+}
+
+html[data-perf-tier="low"] .shadow-lg,
+html[data-perf-tier="low"] .shadow-sm {
+  box-shadow: none !important;
 }
 
 .reduce-motion *,

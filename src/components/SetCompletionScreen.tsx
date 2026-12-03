@@ -146,7 +146,7 @@ export function SetCompletionScreen({
           <button
             type="button"
             onClick={onOpenCoinRewards}
-            className="min-h-[40px] px-4 py-2 rounded-[10px] bg-[#171717] hover:bg-[#090909] border border-[#333333] text-xs font-semibold text-[#F6D928] whitespace-nowrap shrink-0 transition-colors"
+            className="min-h-[44px] px-4 py-2 rounded-[10px] bg-[#171717] hover:bg-[#090909] border border-[#333333] text-xs font-semibold text-[#F6D928] whitespace-nowrap shrink-0 transition-colors"
           >
             View Coin Vault
           </button>

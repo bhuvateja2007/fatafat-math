@@ -50,7 +50,7 @@ export function TricksLibrary({ onPracticeTopic }: TricksLibraryProps) {
               type="button"
               onClick={() => setFilter(op)}
               aria-pressed={isSelected}
-              className={`min-h-[40px] px-4 py-2 rounded-[10px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors border focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
+              className={`min-h-[44px] px-4 py-2 rounded-[10px] text-xs font-semibold whitespace-nowrap shrink-0 transition-colors border focus-visible:outline-2 focus-visible:outline-[#F6D928] ${
                 isSelected
                   ? 'bg-[#F6D928] text-[#090909] border-[#F6D928]'
                   : 'bg-[#171717] text-[#A1A1A1] border-[#333333] hover:text-white hover:bg-[#222222]'
@@ -109,7 +109,7 @@ export function TricksLibrary({ onPracticeTopic }: TricksLibraryProps) {
               <button
                 type="button"
                 onClick={() => onPracticeTopic(trick.category, trick.difficulty)}
-                className="min-h-[42px] px-4 py-2 rounded-[10px] bg-[#222222] hover:bg-[#F6D928] text-white hover:text-[#090909] border border-[#333333] hover:border-[#F6D928] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+                className="min-h-[44px] px-4 py-2 rounded-[10px] bg-[#222222] hover:bg-[#F6D928] text-white hover:text-[#090909] border border-[#333333] hover:border-[#F6D928] text-xs font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
               >
                 <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
                 <span>Practice</span>

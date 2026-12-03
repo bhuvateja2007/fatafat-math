@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Delete,
+  Timer,
   Volume2,
   VolumeX,
   X,
@@ -83,6 +84,7 @@ export function GameArena({
 }: GameArenaProps) {
   const config = DIFFICULTY_CONFIGS[difficulty];
   const timeLimitMs = config.timeLimitSec * 1000;
+  const initialSecondsText = `${config.timeLimitSec.toFixed(1)}s`;
 
   // Unique idempotent attempt identifier for this 20-question run
   const attemptIdRef = useRef<string>(
@@ -111,7 +113,16 @@ export function GameArena({
   const [feedback, setFeedback] = useState<ActiveFeedback>(INITIAL_FEEDBACK);
   const [showExitModal, setShowExitModal] = useState(false);
 
-  const [timeLeftMs, setTimeLeftMs] = useState(timeLimitMs);
+  // Urgent state only transitions once per question (when remaining <= 2.5s)
+  // avoiding 60fps full-tree React re-renders on low-end mobile devices (e.g. OPPO A55).
+  const [isUrgent, setIsUrgent] = useState(false);
+  const isUrgentRef = useRef(false);
+
+  // Direct DOM refs for GPU-composited timer bar and 10Hz tabular text updates
+  const timerBarRef = useRef<HTMLDivElement | null>(null);
+  const timerTextRef = useRef<HTMLSpanElement | null>(null);
+  const lastRenderedTenthsRef = useRef<string>(initialSecondsText);
+
   const questionStartRef = useRef<number>(performance.now());
   const pausedAtRef = useRef<number | null>(null);
   const lockedRef = useRef(false);
@@ -127,6 +138,27 @@ export function GameArena({
       }
     };
   }, []);
+
+  const syncTimerDom = useCallback(
+    (remainingMs: number) => {
+      const clamped = Math.max(0, Math.min(timeLimitMs, remainingMs));
+      const ratio = timeLimitMs > 0 ? clamped / timeLimitMs : 0;
+
+      if (timerBarRef.current) {
+        timerBarRef.current.style.transform = `scaleX(${ratio.toFixed(4)})`;
+      }
+
+      const nextText = `${(clamped / 1000).toFixed(1)}s`;
+      if (
+        timerTextRef.current &&
+        lastRenderedTenthsRef.current !== nextText
+      ) {
+        lastRenderedTenthsRef.current = nextText;
+        timerTextRef.current.textContent = nextText;
+      }
+    },
+    [timeLimitMs],
+  );
 
   const triggerHaptic = useCallback(
     (pattern: number | number[]) => {
@@ -169,12 +201,14 @@ export function GameArena({
       setQuestionIndex(nextResults.length);
       setKeypadValue('');
       setFeedback(INITIAL_FEEDBACK);
-      setTimeLeftMs(timeLimitMs);
+      isUrgentRef.current = false;
+      setIsUrgent(false);
       questionStartRef.current = performance.now();
       lastUrgentTickSecRef.current = null;
+      syncTimerDom(timeLimitMs);
       lockedRef.current = false;
     },
-    [onFinishSet, timeLimitMs],
+    [onFinishSet, syncTimerDom, timeLimitMs],
   );
 
   const handleAnswerSubmit = useCallback(
@@ -190,6 +224,10 @@ export function GameArena({
             timeLimitMs,
             Math.max(80, Math.round(now - questionStartRef.current)),
           );
+
+      if (isTimeout) {
+        syncTimerDom(0);
+      }
 
       const numericSubmitted =
         typeof rawSubmitted === 'number' && Number.isFinite(rawSubmitted)
@@ -281,6 +319,7 @@ export function GameArena({
       results,
       score,
       streak,
+      syncTimerDom,
       timeLimitMs,
       triggerHaptic,
     ],
@@ -310,7 +349,7 @@ export function GameArena({
     }
   }, [advanceToNextQuestion]);
 
-  // Synchronized RAF timer loop
+  // Frame-rate-independent wall-clock RAF timer loop that updates DOM refs directly
   useEffect(() => {
     if (feedback.status !== 'idle' || showExitModal) return;
     let rafId = 0;
@@ -318,7 +357,12 @@ export function GameArena({
     const tick = (now: number) => {
       const elapsed = now - questionStartRef.current;
       const remaining = Math.max(0, timeLimitMs - elapsed);
-      setTimeLeftMs(remaining);
+      syncTimerDom(remaining);
+
+      if (remaining <= 2500 && !isUrgentRef.current) {
+        isUrgentRef.current = true;
+        setIsUrgent(true);
+      }
 
       const wholeSecLeft = Math.ceil(remaining / 1000);
       if (
@@ -339,7 +383,7 @@ export function GameArena({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [feedback.status, handleAnswerSubmit, showExitModal, timeLimitMs]);
+  }, [feedback.status, handleAnswerSubmit, showExitModal, syncTimerDom, timeLimitMs]);
 
   // Keyboard bindings for 4-Choice (1-4) and Keypad (0-9, Backspace, Enter)
   useEffect(() => {
@@ -395,9 +439,6 @@ export function GameArena({
     showExitModal,
   ]);
 
-  const progressRatio = Math.max(0, Math.min(1, timeLeftMs / timeLimitMs));
-  const secondsDisplay = (timeLeftMs / 1000).toFixed(1);
-  const isUrgent = timeLeftMs <= 2500;
   const correctSoFar = results.filter((r) => r.isCorrect).length;
   const streakMultiplier =
     1 + Math.min(4, Math.floor(Math.max(0, streak - 1) / 3)) * 0.25;
@@ -418,26 +459,26 @@ export function GameArena({
       : String(feedback.evaluatedCorrectAnswer ?? '?');
 
   return (
-    <div className="min-h-screen w-full bg-[#090909] text-white flex flex-col justify-between px-5 py-4 md:py-7">
+    <div className="min-h-app-viewport w-full bg-[#090909] text-white flex flex-col justify-between px-3.5 min-[360px]:px-5 py-3.5 sm:py-5 md:py-7">
       {/* Top Gameplay HUD */}
-      <header className="max-w-3xl w-full mx-auto flex flex-col gap-3.5">
-        <div className="flex items-center justify-between gap-3">
+      <header className="max-w-3xl w-full mx-auto flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-2 sm:gap-3">
           <button
             type="button"
             onClick={handleOpenExitModal}
-            className="min-h-[44px] px-3 py-2 -ml-2 rounded-[10px] text-xs sm:text-sm font-semibold text-[#A1A1A1] hover:text-white hover:bg-[#171717] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+            className="min-h-[44px] px-2.5 sm:px-3 py-2 -ml-1.5 sm:-ml-2 rounded-[10px] text-xs sm:text-sm font-semibold text-[#A1A1A1] hover:text-white hover:bg-[#171717] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
           >
-            <ArrowLeft className="w-4 h-4" aria-hidden="true" />
+            <ArrowLeft className="w-4 h-4 shrink-0" aria-hidden="true" />
             <span>Exit Set</span>
           </button>
 
-          <div className="flex items-center gap-2 sm:gap-3 text-xs sm:text-sm font-semibold text-[#A1A1A1] tabular-nums whitespace-nowrap">
+          <div className="flex items-center gap-1.5 sm:gap-2.5 text-xs sm:text-sm font-semibold text-[#A1A1A1] tabular-nums whitespace-nowrap">
             <span className="text-[#F6D928]">
-              {config.label} Set #{setNumber}
+              {config.label} #{setNumber}
             </span>
             <span aria-hidden="true">·</span>
             <span className="text-white">
-              Q {questionIndex + 1} / {QUESTIONS_PER_SET}
+              Q{questionIndex + 1}/{QUESTIONS_PER_SET}
             </span>
             <span aria-hidden="true" className="hidden sm:inline">
               ·
@@ -447,12 +488,12 @@ export function GameArena({
             </span>
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 sm:gap-3 shrink-0">
             <div className="text-right">
-              <div className="font-mono text-base font-bold text-white tabular-nums leading-tight">
+              <div className="font-mono text-sm sm:text-base font-bold text-white tabular-nums leading-tight">
                 {score.toLocaleString()}
               </div>
-              <div className="text-[11px] font-semibold text-[#F6D928] tabular-nums">
+              <div className="text-[10.5px] sm:text-[11px] font-semibold text-[#F6D928] tabular-nums">
                 {streak > 0
                   ? `${streak} streak · ${streakMultiplier.toFixed(2).replace(/\.00$/, '')}x`
                   : `${correctSoFar} correct`}
@@ -463,7 +504,7 @@ export function GameArena({
               type="button"
               onClick={onToggleSound}
               aria-label={soundEnabled ? 'Mute sound' : 'Enable sound'}
-              className="min-h-[42px] min-w-[42px] rounded-[10px] bg-[#171717] border border-[#333333] flex items-center justify-center text-[#A1A1A1] hover:text-white transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+              className="min-h-[44px] min-w-[44px] rounded-[10px] bg-[#171717] border border-[#333333] flex items-center justify-center text-[#A1A1A1] hover:text-white transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
             >
               {soundEnabled ? (
                 <Volume2 className="w-4 h-4 text-[#F6D928]" aria-hidden="true" />
@@ -497,39 +538,52 @@ export function GameArena({
           })}
         </div>
 
-        {/* Synchronized Question Timer Bar */}
-        <div className="flex items-center gap-3">
-          <div className="h-2.5 flex-1 rounded-full bg-[#222222] overflow-hidden">
+        {/* GPU-Composited Question Timer Bar + Zero-Shift Tabular Readout Pill */}
+        <div className="flex items-center gap-2.5 sm:gap-3">
+          <div className="h-3 flex-1 rounded-full bg-[#222222] overflow-hidden p-0.5 border border-[#333333]/60">
             <div
-              className={`h-full rounded-full transition-colors duration-100 ${
+              ref={timerBarRef}
+              className={`h-full w-full rounded-full origin-left will-change-transform transition-colors duration-150 ${
                 isUrgent ? 'bg-[#FF453A]' : 'bg-[#F6D928]'
               }`}
-              style={{ width: `${progressRatio * 100}%` }}
+              style={{ transform: 'scaleX(1)' }}
             />
           </div>
-          <span
-            className={`font-mono text-sm font-bold tabular-nums w-12 text-right ${
-              isUrgent ? 'text-[#FF453A]' : 'text-white'
+
+          <div
+            className={`min-w-[74px] px-2.5 py-1 rounded-[8px] border inline-flex items-center justify-end gap-1 font-mono text-xs sm:text-sm font-bold tabular-nums shrink-0 transition-colors ${
+              isUrgent
+                ? 'bg-[#2C1312] border-[#FF453A] text-[#FF6961]'
+                : 'bg-[#171717] border-[#333333] text-white'
             }`}
+            aria-label="Question countdown timer"
           >
-            {secondsDisplay}s
-          </span>
+            <Timer
+              className={`w-3.5 h-3.5 shrink-0 ${
+                isUrgent ? 'text-[#FF6961]' : 'text-[#F6D928]'
+              }`}
+              aria-hidden="true"
+            />
+            <span ref={timerTextRef} className="inline-block w-[42px] text-right">
+              {initialSecondsText}
+            </span>
+          </div>
         </div>
       </header>
 
       {/* Responsive Equation + Answer Controls Container (stacks on portrait/desktop, side-by-side on compact mobile landscape) */}
       <div className="max-w-3xl w-full mx-auto flex-1 flex flex-col justify-between [@media(max-height:500px)_and_(orientation:landscape)]:grid [@media(max-height:500px)_and_(orientation:landscape)]:grid-cols-12 [@media(max-height:500px)_and_(orientation:landscape)]:items-center [@media(max-height:500px)_and_(orientation:landscape)]:gap-4">
         {/* Main Equation & Feedback Surface */}
-        <main className="w-full my-auto py-3 [@media(max-height:500px)_and_(orientation:landscape)]:col-span-7 [@media(max-height:500px)_and_(orientation:landscape)]:py-1">
+        <main className="w-full my-auto py-2.5 sm:py-3 [@media(max-height:500px)_and_(orientation:landscape)]:col-span-7 [@media(max-height:500px)_and_(orientation:landscape)]:py-1">
           <div
-            className={`bg-[#171717] border ${cardBorderClass} rounded-[20px] px-5 py-6 sm:py-8 md:py-11 [@media(max-height:500px)_and_(orientation:landscape)]:py-4 flex flex-col items-center justify-center text-center gap-4 [@media(max-height:500px)_and_(orientation:landscape)]:gap-2 transition-colors duration-150`}
+            className={`bg-[#171717] border ${cardBorderClass} rounded-[20px] px-4 sm:px-6 py-5 sm:py-8 md:py-11 [@media(max-height:500px)_and_(orientation:landscape)]:py-3.5 flex flex-col items-center justify-center text-center gap-3.5 sm:gap-4 [@media(max-height:500px)_and_(orientation:landscape)]:gap-2 transition-colors duration-150`}
           >
             <span className="text-xs font-semibold text-[#A1A1A1] tracking-wide uppercase">
               {OPERATION_LABELS[challenge.operation]} · Question #{questionIndex + 1}
             </span>
 
             <div
-              className="font-mono text-[36px] leading-[42px] sm:text-[48px] sm:leading-[54px] md:text-[56px] md:leading-[62px] [@media(max-height:500px)_and_(orientation:landscape)]:text-[32px] [@media(max-height:500px)_and_(orientation:landscape)]:leading-[36px] font-bold tracking-tight text-white tabular-nums select-none"
+              className="font-mono text-[clamp(1.85rem,6.8vw,3.5rem)] leading-[1.15] [@media(max-height:500px)_and_(orientation:landscape)]:text-[30px] [@media(max-height:500px)_and_(orientation:landscape)]:leading-[34px] font-bold tracking-tight text-white tabular-nums select-none break-words max-w-full"
               aria-live="polite"
             >
               {challenge.expression}{' '}
@@ -552,7 +606,7 @@ export function GameArena({
               {feedback.status === 'correct' && (
                 <div
                   role="status"
-                  className="w-full px-4 py-2.5 rounded-[12px] bg-[#122B1A] border border-[#30D158] text-[#30D158] text-xs sm:text-sm font-bold flex items-center justify-between gap-3 animate-surface-enter"
+                  className="w-full px-3.5 sm:px-4 py-2.5 rounded-[12px] bg-[#122B1A] border border-[#30D158] text-[#30D158] text-xs sm:text-sm font-bold flex flex-wrap items-center justify-between gap-2 animate-surface-enter"
                 >
                   <span className="inline-flex items-center gap-1.5">
                     <Check className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -567,7 +621,7 @@ export function GameArena({
               {feedback.status === 'wrong' && (
                 <div
                   role="status"
-                  className="w-full px-4 py-2.5 rounded-[12px] bg-[#2C1312] border border-[#FF453A] text-[#FF6961] text-xs sm:text-sm font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 animate-surface-enter text-left"
+                  className="w-full px-3.5 sm:px-4 py-2.5 rounded-[12px] bg-[#2C1312] border border-[#FF453A] text-[#FF6961] text-xs sm:text-sm font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 animate-surface-enter text-left"
                 >
                   <span className="inline-flex items-center gap-1.5 font-bold">
                     <X className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -585,7 +639,7 @@ export function GameArena({
               {feedback.status === 'timeout' && (
                 <div
                   role="status"
-                  className="w-full px-4 py-2.5 rounded-[12px] bg-[#2C1312] border border-[#FF453A] text-[#FF6961] text-xs sm:text-sm font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 animate-surface-enter text-left"
+                  className="w-full px-3.5 sm:px-4 py-2.5 rounded-[12px] bg-[#2C1312] border border-[#FF453A] text-[#FF6961] text-xs sm:text-sm font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-1.5 animate-surface-enter text-left"
                 >
                   <span className="inline-flex items-center gap-1.5 font-bold">
                     <Clock className="w-4 h-4 shrink-0" aria-hidden="true" />
@@ -614,10 +668,10 @@ export function GameArena({
         {/* Bottom Thumb-Zone Answer Controls */}
         <section
           aria-label="Answer controls"
-          className="w-full pb-2 [@media(max-height:500px)_and_(orientation:landscape)]:col-span-5 [@media(max-height:500px)_and_(orientation:landscape)]:pb-0"
+          className="w-full pb-1 sm:pb-2 [@media(max-height:500px)_and_(orientation:landscape)]:col-span-5 [@media(max-height:500px)_and_(orientation:landscape)]:pb-0"
         >
           {inputMode === 'choices' ? (
-            <div className="grid grid-cols-2 gap-3 md:gap-4 [@media(max-height:500px)_and_(orientation:landscape)]:gap-2">
+            <div className="grid grid-cols-2 gap-2.5 sm:gap-3.5 md:gap-4 [@media(max-height:500px)_and_(orientation:landscape)]:gap-2">
               {challenge.choices.map((choice, idx) => {
                 const isPostSubmit = feedback.status !== 'idle';
                 const isChosen =
@@ -644,18 +698,30 @@ export function GameArena({
                     type="button"
                     disabled={isPostSubmit}
                     onClick={() => handleAnswerSubmit(choice, false)}
-                    className={`relative min-h-[70px] md:min-h-[80px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[56px] px-4 py-3 rounded-[16px] border font-mono text-2xl md:text-[28px] [@media(max-height:500px)_and_(orientation:landscape)]:text-xl font-bold tabular-nums flex items-center justify-center transition-all duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#F6D928] ${btnStyle}`}
+                    className={`relative min-h-[66px] sm:min-h-[72px] md:min-h-[80px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[54px] px-3.5 sm:px-4 py-3 rounded-[16px] border font-mono text-xl sm:text-2xl md:text-[28px] [@media(max-height:500px)_and_(orientation:landscape)]:text-xl font-bold tabular-nums flex items-center justify-center transition-colors duration-150 active:scale-[0.98] focus-visible:outline-2 focus-visible:outline-[#F6D928] ${btnStyle}`}
                   >
                     <span className="hidden sm:inline-block absolute left-3.5 top-2.5 text-[11px] font-sans font-semibold text-[#8E8E93]">
                       {idx + 1}
                     </span>
                     <span>{choice}</span>
+                    {isPostSubmit && isCorrectChoice && (
+                      <Check
+                        className="w-4 h-4 text-[#30D158] absolute right-3.5 top-3"
+                        aria-label="Correct option"
+                      />
+                    )}
+                    {isPostSubmit && isChosen && !isCorrectChoice && (
+                      <X
+                        className="w-4 h-4 text-[#FF6961] absolute right-3.5 top-3"
+                        aria-label="Incorrect selection"
+                      />
+                    )}
                   </button>
                 );
               })}
             </div>
           ) : (
-            <div className="max-w-sm mx-auto grid grid-cols-3 gap-2.5 [@media(max-height:500px)_and_(orientation:landscape)]:gap-1.5">
+            <div className="max-w-sm mx-auto grid grid-cols-3 gap-2 sm:gap-2.5 [@media(max-height:500px)_and_(orientation:landscape)]:gap-1.5">
               {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
                 <button
                   key={digit}
@@ -667,7 +733,7 @@ export function GameArena({
                       prev.length < 6 ? prev + digit : prev,
                     );
                   }}
-                  className="min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#171717] hover:bg-[#222222] border border-[#333333] font-mono text-xl [@media(max-height:500px)_and_(orientation:landscape)]:text-base font-bold text-white active:scale-[0.97] transition-all focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+                  className="min-h-[52px] sm:min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#171717] hover:bg-[#222222] border border-[#333333] font-mono text-xl [@media(max-height:500px)_and_(orientation:landscape)]:text-base font-bold text-white active:scale-[0.97] transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
                 >
                   {digit}
                 </button>
@@ -681,7 +747,7 @@ export function GameArena({
                   setKeypadValue((prev) => prev.slice(0, -1));
                 }}
                 aria-label="Backspace"
-                className="min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white flex items-center justify-center active:scale-[0.97] transition-all focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+                className="min-h-[52px] sm:min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white flex items-center justify-center active:scale-[0.97] transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
               >
                 <Delete className="w-5 h-5" aria-hidden="true" />
               </button>
@@ -693,7 +759,7 @@ export function GameArena({
                   soundEngine.tap();
                   setKeypadValue((prev) => (prev.length < 6 ? prev + '0' : prev));
                 }}
-                className="min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#171717] hover:bg-[#222222] border border-[#333333] font-mono text-xl [@media(max-height:500px)_and_(orientation:landscape)]:text-base font-bold text-white active:scale-[0.97] transition-all focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+                className="min-h-[52px] sm:min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#171717] hover:bg-[#222222] border border-[#333333] font-mono text-xl [@media(max-height:500px)_and_(orientation:landscape)]:text-base font-bold text-white active:scale-[0.97] transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
               >
                 0
               </button>
@@ -702,7 +768,7 @@ export function GameArena({
                 type="button"
                 disabled={feedback.status !== 'idle' || keypadValue.length === 0}
                 onClick={() => handleAnswerSubmit(keypadValue, false)}
-                className="min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#F6D928] disabled:opacity-40 text-[#090909] font-bold text-base [@media(max-height:500px)_and_(orientation:landscape)]:text-xs flex items-center justify-center active:scale-[0.97] transition-all focus-visible:outline-2 focus-visible:outline-white"
+                className="min-h-[52px] sm:min-h-[54px] [@media(max-height:500px)_and_(orientation:landscape)]:min-h-[44px] rounded-[12px] bg-[#F6D928] disabled:opacity-40 text-[#090909] font-bold text-sm sm:text-base [@media(max-height:500px)_and_(orientation:landscape)]:text-xs flex items-center justify-center active:scale-[0.97] transition-colors focus-visible:outline-2 focus-visible:outline-white"
               >
                 Submit
               </button>
@@ -741,14 +807,14 @@ export function GameArena({
               <button
                 type="button"
                 onClick={handleCancelExitModal}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] font-bold text-xs"
+                className="flex-1 min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] font-bold text-xs"
               >
                 Resume Set
               </button>
               <button
                 type="button"
                 onClick={onExitToMap}
-                className="flex-1 min-h-[44px] px-4 py-2.5 rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white font-semibold text-xs"
+                className="flex-1 min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white font-semibold text-xs"
               >
                 Exit to Map
               </button>
