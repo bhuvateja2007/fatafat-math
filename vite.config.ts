@@ -103,11 +103,68 @@ export default defineConfig(() => {
             },
           ],
         },
+        // Keep production PWA (sw.js + manifest.webmanifest) fully enabled while
+        // disabling the dev-only SW bridge that invokes import.meta.hot.send()
+        // when HMR WebSockets are disabled or proxied.
         devOptions: {
-          enabled: true,
-          type: 'module',
+          enabled: false,
         },
       }),
+      // Dev-only hardening:
+      // 1. Guards Vite 8 @vite/client's ws.send() when HMR WebSocket fails behind a proxy.
+      // 2. Neutralizes any stale cached requests to /@vite-plugin-pwa/pwa-entry-point-loaded.
+      // 3. Serves a self-unregistering SW for stale /dev-sw.js or /sw.js registrations in dev.
+      // Has zero effect on production builds (apply: 'serve').
+      {
+        name: 'dev-safe-hmr-and-pwa-cleanup',
+        apply: 'serve',
+        transform(code, id) {
+          if (
+            (id.includes('/vite/dist/client/client.mjs') ||
+              id.includes('@vite/client')) &&
+            code.includes('ws.send(JSON.stringify(data));')
+          ) {
+            return {
+              code: code.replace(
+                'ws.send(JSON.stringify(data));',
+                'if (ws && ws.readyState === 1) ws.send(JSON.stringify(data));',
+              ),
+              map: null,
+            };
+          }
+          return null;
+        },
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const url = req.url || '';
+            if (url.startsWith('/@vite-plugin-pwa/pwa-entry-point-loaded')) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-store');
+              res.end('export default function registerDevSW() {}\n');
+              return;
+            }
+            if (url.startsWith('/dev-sw.js') || url === '/sw.js' || url.startsWith('/sw.js?')) {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-store');
+              res.setHeader('Clear-Site-Data', '"cache"');
+              res.end(
+                "self.addEventListener('install', () => self.skipWaiting());\n" +
+                  "self.addEventListener('activate', (event) => {\n" +
+                  '  event.waitUntil(\n' +
+                  '    caches.keys()\n' +
+                  '      .then((keys) => Promise.all(keys.map((k) => caches.delete(k))))\n' +
+                  '      .then(() => self.registration.unregister())\n' +
+                  '  );\n' +
+                  '});\n',
+              );
+              return;
+            }
+            next();
+          });
+        },
+      },
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.
