@@ -24,6 +24,18 @@ import {
   verifyChallengeMath,
 } from '../challengeEngine';
 import {
+  ACTIVE_SESSION_KEY_V1,
+  PausedGameSession,
+  clearActiveSession,
+  loadActiveSession,
+  saveActiveSession,
+} from '../activeSessionStorage';
+import {
+  OFFLINE_TOAST_DURATION_MS,
+  OfflineToastController,
+} from '../offlineToastController';
+import { MonotonicQuestionTimer } from '../questionTimer';
+import {
   LEGACY_SETTINGS_KEY_V1,
   LEGACY_STATS_KEY_V1,
   SETTINGS_KEY_V2,
@@ -660,4 +672,221 @@ test('C4: Storage write failure (QuotaExceededError) returns false gracefully wi
   const cleared = resetStats(healthyStore);
   assert.equal(cleared.coins, 0);
   assert.equal(loadStats(healthyStore).coins, 0);
+});
+
+// ============================================================================
+// D. TIMER LIFECYCLE, 8-SECOND OFFLINE TOAST & INTERRUPTED SESSION REGRESSIONS
+// ============================================================================
+
+test('D1: MonotonicQuestionTimer pauses accurately, ignores background time, prevents duplicate loops and stale callbacks', () => {
+  let fakeNow = 1000;
+  let nextFrameId = 1;
+  const scheduled = new Map<number, () => void>();
+  const canceled = new Set<number>();
+
+  let lastRemaining = -1;
+  let expireCount = 0;
+
+  const timer = new MonotonicQuestionTimer({
+    durationMs: 10000,
+    now: () => fakeNow,
+    scheduleFrame: (cb) => {
+      const id = nextFrameId++;
+      scheduled.set(id, cb);
+      return id;
+    },
+    cancelFrame: (id) => {
+      canceled.add(id);
+      scheduled.delete(id);
+    },
+    onTick: (rem) => {
+      lastRemaining = rem;
+    },
+    onExpire: () => {
+      expireCount += 1;
+    },
+  });
+
+  // Start a 10-second question and advance 3.5 seconds
+  timer.start();
+  assert.equal(timer.getStatus(), 'running');
+  assert.equal(scheduled.size, 1, 'Exactly one frame loop must be scheduled');
+
+  fakeNow += 3500;
+  const firstFrameCb = Array.from(scheduled.values())[0];
+  scheduled.clear();
+  firstFrameCb();
+  assert.equal(lastRemaining, 6500);
+  assert.equal(expireCount, 0);
+
+  // Save a reference to the currently scheduled frame callback to simulate a stale RAF callback
+  const staleCallbackBeforePause = Array.from(scheduled.values())[0];
+
+  // Pause (e.g., tab hidden / app backgrounded / navigated away)
+  const preservedMs = timer.pause();
+  assert.equal(preservedMs, 6500);
+  assert.equal(timer.getStatus(), 'paused');
+  assert.equal(scheduled.size, 0, 'Pending frame must be cancelled on pause');
+
+  // Simulate 45 seconds passing while app is in background
+  fakeNow += 45000;
+  assert.equal(timer.getRemainingMs(), 6500, 'Background time must NOT consume remaining countdown');
+
+  // Even if a stale frame callback fires while paused, it must be ignored
+  staleCallbackBeforePause();
+  assert.equal(timer.getRemainingMs(), 6500);
+  assert.equal(expireCount, 0);
+
+  // Resume (multiple calls must be idempotent and never create duplicate loops)
+  timer.resume();
+  timer.resume();
+  assert.equal(timer.getStatus(), 'running');
+  assert.equal(scheduled.size, 1, 'Repeated resume() calls must never schedule duplicate loops');
+  assert.equal(timer.getRemainingMs(), 6500);
+
+  // Advance 2.0 seconds while resumed -> 4.5s remaining
+  fakeNow += 2000;
+  const resumedCb = Array.from(scheduled.values())[0];
+  scheduled.clear();
+  resumedCb();
+  assert.equal(lastRemaining, 4500);
+  assert.equal(expireCount, 0);
+
+  // Stop immediately (e.g., user submits answer or game ends)
+  const staleCallbackBeforeStop = Array.from(scheduled.values())[0];
+  const stoppedRemaining = timer.stop();
+  assert.equal(stoppedRemaining, 4500);
+  assert.equal(timer.getStatus(), 'stopped');
+  assert.equal(scheduled.size, 0);
+
+  // Even if clock advances past deadline and stale callback runs, onExpire must NEVER fire
+  fakeNow += 30000;
+  staleCallbackBeforeStop();
+  assert.equal(expireCount, 0, 'Stopped timer must never invoke stale expiration callback');
+
+  // Start fresh 5-second Hard question and confirm exact single expiration
+  timer.start(5000);
+  fakeNow += 5000;
+  const expireCb = Array.from(scheduled.values())[0];
+  scheduled.clear();
+  expireCb();
+  assert.equal(expireCount, 1);
+  assert.equal(timer.getStatus(), 'stopped');
+  assert.equal(timer.getRemainingMs(), 0);
+});
+
+test('D2: OfflineToastController auto-dismisses after exactly 8,000ms and only re-shows on meaningful offline transitions', () => {
+  assert.equal(OFFLINE_TOAST_DURATION_MS, 8000);
+
+  let nextTimerId = 1;
+  const timers = new Map<number, { fn: () => void; ms: number }>();
+  const visibilityHistory: boolean[] = [];
+
+  const controller = new OfflineToastController({
+    initialOnline: true,
+    onChange: (v) => visibilityHistory.push(v),
+    setTimer: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id as unknown as ReturnType<typeof setTimeout>;
+    },
+    clearTimer: (h) => {
+      timers.delete(h as unknown as number);
+    },
+  });
+
+  // Online initially -> toast hidden, no timers scheduled
+  assert.equal(controller.isVisible(), false);
+  assert.equal(timers.size, 0);
+
+  // Disconnect internet (online -> offline transition)
+  controller.handleConnectivityChange(false);
+  assert.equal(controller.isVisible(), true);
+  assert.deepEqual(visibilityHistory, [true]);
+  assert.equal(timers.size, 1);
+  const firstTimer = Array.from(timers.values())[0];
+  assert.equal(firstTimer.ms, 8000, 'Offline toast must auto-dismiss after exactly 8,000ms');
+
+  // Duplicate offline event while still offline must NOT re-trigger or reset
+  controller.handleConnectivityChange(false);
+  assert.deepEqual(visibilityHistory, [true]);
+
+  // Trigger 8-second expiration -> automatically dismissed
+  timers.clear();
+  firstTimer.fn();
+  assert.equal(controller.isVisible(), false);
+  assert.deepEqual(visibilityHistory, [true, false]);
+
+  // Staying offline across navigation or repeated offline checks must NOT re-show
+  controller.handleConnectivityChange(false);
+  assert.equal(controller.isVisible(), false);
+  assert.equal(timers.size, 0);
+
+  // Reconnect online, then disconnect again -> meaningful new transition shows toast again for 8s
+  controller.handleConnectivityChange(true);
+  assert.equal(controller.isVisible(), false);
+  controller.handleConnectivityChange(false);
+  assert.equal(controller.isVisible(), true);
+  assert.equal(timers.size, 1);
+
+  // Reconnecting before 8s immediately dismisses toast and cancels timer
+  controller.handleConnectivityChange(true);
+  assert.equal(controller.isVisible(), false);
+  assert.equal(timers.size, 0);
+
+  controller.dispose();
+});
+
+test('D3: Interrupted offline game session persists, restores exact remaining time and question, and self-cleans corrupted payloads', () => {
+  const store = createMemoryStorage();
+  const challenges = generateSetChallenges('hard', 14, 'mixed', 42);
+  const firstTwoResults = challenges.slice(0, 2).map((ch) => ({
+    challenge: ch,
+    userAnswer: ch.answer,
+    isCorrect: true,
+    isTimeout: false,
+    timeTakenMs: 1450,
+    pointsEarned: 240,
+  }));
+
+  const snapshot: PausedGameSession = {
+    attemptId: 'offline-attempt-hard-14',
+    difficulty: 'hard',
+    setNumber: 14,
+    operation: 'mixed',
+    inputMode: 'choices',
+    challenges,
+    questionIndex: 2,
+    score: 480,
+    streak: 2,
+    bestStreak: 2,
+    results: firstTwoResults,
+    remainingMs: 3240,
+    savedAt: 1700000000000,
+  };
+
+  assert.equal(saveActiveSession(snapshot, store), true);
+
+  // Reloading from localStorage restores exact question, 20 challenges, score, and remaining time
+  const restored = loadActiveSession(store);
+  assert.ok(restored);
+  assert.equal(restored.attemptId, 'offline-attempt-hard-14');
+  assert.equal(restored.difficulty, 'hard');
+  assert.equal(restored.setNumber, 14);
+  assert.equal(restored.questionIndex, 2);
+  assert.equal(restored.challenges[2].expression, challenges[2].expression);
+  assert.equal(restored.remainingMs, 3240);
+  assert.equal(restored.score, 480);
+
+  // Clearing removes active session
+  clearActiveSession(store);
+  assert.equal(loadActiveSession(store), null);
+
+  // Corrupted or mismatched session (results.length !== questionIndex) is rejected & cleaned safely
+  store.setItem(
+    ACTIVE_SESSION_KEY_V1,
+    JSON.stringify({ ...snapshot, questionIndex: 5, results: firstTwoResults }),
+  );
+  assert.equal(loadActiveSession(store), null);
+  assert.equal(store.getItem(ACTIVE_SESSION_KEY_V1), null);
 });

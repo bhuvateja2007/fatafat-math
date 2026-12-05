@@ -1,10 +1,15 @@
-import { Suspense, lazy, useCallback, useEffect, useState } from 'react';
+import { Suspense, lazy, useCallback, useEffect, useRef, useState } from 'react';
+import { Pause, Play, X } from 'lucide-react';
 import { DifficultySelectScreen } from './components/DifficultySelectScreen';
+import { FailedSetScreen } from './components/FailedSetScreen';
 import { GameArena } from './components/GameArena';
 import { Header } from './components/Header';
 import { HomeHub } from './components/HomeHub';
+import { OfflineChunkErrorBoundary } from './components/OfflineChunkErrorBoundary';
 import { OnboardingScreen } from './components/OnboardingScreen';
-import { OfflineBanner } from './components/PWAInstallWidgets';
+import { OfflineToast } from './components/PWAInstallWidgets';
+import { ProgressionMapScreen } from './components/ProgressionMapScreen';
+import { SetCompletionScreen } from './components/SetCompletionScreen';
 import { SetIntroScreen } from './components/SetIntroScreen';
 import { SplashScreen } from './components/SplashScreen';
 import {
@@ -18,7 +23,17 @@ import {
   SetEvaluationOutcome,
   UserSettings,
 } from './types/math';
-import { SETS_PER_DIFFICULTY } from './utils/challengeEngine';
+import {
+  PausedGameSession,
+  clearActiveSession,
+  loadActiveSession,
+  saveActiveSession,
+} from './utils/activeSessionStorage';
+import {
+  DIFFICULTY_CONFIGS,
+  QUESTIONS_PER_SET,
+  SETS_PER_DIFFICULTY,
+} from './utils/challengeEngine';
 import {
   PerformanceTier,
   detectDeviceCapabilityProfile,
@@ -34,52 +49,41 @@ import {
   updatePlayerProfile,
 } from './utils/storage';
 
-// Lazy-load secondary screens to reduce initial JS parse/compile cost on low-end Android CPUs (e.g., OPPO A55)
-const ProgressionMapScreen = lazy(() =>
-  import('./components/ProgressionMapScreen').then((m) => ({
-    default: m.ProgressionMapScreen,
-  })),
-);
-const SetCompletionScreen = lazy(() =>
-  import('./components/SetCompletionScreen').then((m) => ({
-    default: m.SetCompletionScreen,
-  })),
-);
-const FailedSetScreen = lazy(() =>
-  import('./components/FailedSetScreen').then((m) => ({
-    default: m.FailedSetScreen,
-  })),
-);
-const CoinRewardsScreen = lazy(() =>
+// Core gameplay screens (ProgressionMapScreen, SetCompletionScreen, FailedSetScreen) are
+// statically bundled so the entire 300-set / 6,000-question loop requires ZERO network
+// chunk fetches even if the user goes offline before service worker activation.
+// Secondary non-gameplay screens remain code-split and are eagerly prefetched while online.
+const loadCoinRewardsScreen = () =>
   import('./components/CoinRewardsScreen').then((m) => ({
     default: m.CoinRewardsScreen,
-  })),
-);
-const AchievementsScreen = lazy(() =>
+  }));
+const loadAchievementsScreen = () =>
   import('./components/AchievementsScreen').then((m) => ({
     default: m.AchievementsScreen,
-  })),
-);
-const MathHeroScreen = lazy(() =>
+  }));
+const loadMathHeroScreen = () =>
   import('./components/MathHeroScreen').then((m) => ({
     default: m.MathHeroScreen,
-  })),
-);
-const ProfileScreen = lazy(() =>
+  }));
+const loadProfileScreen = () =>
   import('./components/ProfileScreen').then((m) => ({
     default: m.ProfileScreen,
-  })),
-);
-const SettingsScreen = lazy(() =>
+  }));
+const loadSettingsScreen = () =>
   import('./components/SettingsScreen').then((m) => ({
     default: m.SettingsScreen,
-  })),
-);
-const TricksLibrary = lazy(() =>
+  }));
+const loadTricksLibrary = () =>
   import('./components/TricksLibrary').then((m) => ({
     default: m.TricksLibrary,
-  })),
-);
+  }));
+
+const CoinRewardsScreen = lazy(loadCoinRewardsScreen);
+const AchievementsScreen = lazy(loadAchievementsScreen);
+const MathHeroScreen = lazy(loadMathHeroScreen);
+const ProfileScreen = lazy(loadProfileScreen);
+const SettingsScreen = lazy(loadSettingsScreen);
+const TricksLibrary = lazy(loadTricksLibrary);
 
 function difficultyToMapScreen(difficulty: Difficulty): AppScreen {
   if (difficulty === 'easy') return 'progression_easy';
@@ -104,12 +108,28 @@ export function App() {
   const [stats, setStats] = useState<LifetimeStats>(() => loadStats());
   const [activeSetNumber, setActiveSetNumber] = useState<number>(1);
   const [gameKey, setGameKey] = useState(0);
+  const [pausedSession, setPausedSession] = useState<PausedGameSession | null>(
+    () => loadActiveSession(),
+  );
+  const [activeResumeSession, setActiveResumeSession] =
+    useState<PausedGameSession | null>(null);
 
   const [lastSetRun, setLastSetRun] = useState<{
     attemptId: string;
     results: QuestionResult[];
     outcome: SetEvaluationOutcome;
   } | null>(null);
+
+  const pauseCaptureRef = useRef<(() => PausedGameSession | null) | null>(null);
+  const screenRef = useRef<AppScreen>(screen);
+  screenRef.current = screen;
+
+  const handleRegisterPauseCapture = useCallback(
+    (captureFn: (() => PausedGameSession | null) | null) => {
+      pauseCaptureRef.current = captureFn;
+    },
+    [],
+  );
 
   // Sync adaptive device performance tier & probe actual frame pacing on startup
   useEffect(() => {
@@ -122,6 +142,59 @@ export function App() {
     });
     return cancelProbe;
   }, [performanceTier]);
+
+  // Eagerly warm secondary lazy chunks during idle time while online so all screens work offline
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const warmSecondaryChunks = () => {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+      void loadCoinRewardsScreen().catch(() => {});
+      void loadAchievementsScreen().catch(() => {});
+      void loadMathHeroScreen().catch(() => {});
+      void loadProfileScreen().catch(() => {});
+      void loadSettingsScreen().catch(() => {});
+      void loadTricksLibrary().catch(() => {});
+    };
+
+    const ric = (
+      window as unknown as {
+        requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+        cancelIdleCallback?: (id: number) => void;
+      }
+    ).requestIdleCallback;
+
+    if (typeof ric === 'function') {
+      const id = ric(warmSecondaryChunks, { timeout: 2500 });
+      return () => {
+        (
+          window as unknown as { cancelIdleCallback?: (id: number) => void }
+        ).cancelIdleCallback?.(id);
+      };
+    }
+    const timer = window.setTimeout(warmSecondaryChunks, 1200);
+    return () => window.clearTimeout(timer);
+  }, []);
+
+  // Handle browser Back navigation while playing: pause timer & preserve exact remaining time
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const handlePopState = () => {
+      if (screenRef.current !== 'playing') return;
+      const snapshot = pauseCaptureRef.current?.() ?? null;
+      if (snapshot) {
+        saveActiveSession(snapshot);
+        setPausedSession(snapshot);
+        setActiveResumeSession(null);
+        setScreen(difficultyToMapScreen(snapshot.difficulty));
+      } else {
+        setActiveResumeSession(null);
+        setScreen(difficultyToMapScreen(settings.selectedDifficulty));
+      }
+    };
+
+    window.addEventListener('popstate', handlePopState);
+    return () => window.removeEventListener('popstate', handlePopState);
+  }, [settings.selectedDifficulty]);
 
   useEffect(() => {
     soundEngine.setEnabled(settings.soundEnabled);
@@ -194,10 +267,60 @@ export function App() {
     [],
   );
 
-  const handleStartActiveSet = useCallback(() => {
-    setGameKey((k) => k + 1);
-    setScreen('playing');
+  const pushPlayingHistoryEntry = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    try {
+      window.history.pushState({ fatafatScreen: 'playing' }, '');
+    } catch {
+      // Ignore restricted history API environments
+    }
   }, []);
+
+  const handleStartActiveSet = useCallback(() => {
+    clearActiveSession();
+    setPausedSession(null);
+    setActiveResumeSession(null);
+    setGameKey((k) => k + 1);
+    pushPlayingHistoryEntry();
+    setScreen('playing');
+  }, [pushPlayingHistoryEntry]);
+
+  const handleResumePausedSet = useCallback(() => {
+    const session = pausedSession ?? loadActiveSession();
+    if (!session) return;
+    setSettings((prev) => ({
+      ...prev,
+      selectedDifficulty: session.difficulty,
+      operation: session.operation,
+      inputMode: session.inputMode,
+    }));
+    setActiveSetNumber(session.setNumber);
+    setActiveResumeSession(session);
+    setPausedSession(null);
+    setGameKey((k) => k + 1);
+    pushPlayingHistoryEntry();
+    setScreen('playing');
+  }, [pausedSession, pushPlayingHistoryEntry]);
+
+  const handlePauseAndLeaveGame = useCallback((snapshot: PausedGameSession) => {
+    saveActiveSession(snapshot);
+    setPausedSession(snapshot);
+    setActiveResumeSession(null);
+    setScreen(difficultyToMapScreen(snapshot.difficulty));
+  }, []);
+
+  const handleDiscardPausedSession = useCallback(() => {
+    clearActiveSession();
+    setPausedSession(null);
+    setActiveResumeSession(null);
+  }, []);
+
+  const handleDiscardAndExitGame = useCallback(() => {
+    clearActiveSession();
+    setPausedSession(null);
+    setActiveResumeSession(null);
+    setScreen(difficultyToMapScreen(settings.selectedDifficulty));
+  }, [settings.selectedDifficulty]);
 
   const handleCommitSetResult = useCallback(
     (
@@ -206,6 +329,10 @@ export function App() {
       score: number,
       bestStreak: number,
     ) => {
+      clearActiveSession();
+      setPausedSession(null);
+      setActiveResumeSession(null);
+
       const { stats: updatedStats, outcome } = recordCompletedSet({
         attemptId,
         difficulty: settings.selectedDifficulty,
@@ -268,36 +395,33 @@ export function App() {
 
   const handleResetAllProgress = useCallback(() => {
     const fresh = resetStats();
+    clearActiveSession();
+    setPausedSession(null);
+    setActiveResumeSession(null);
     setStats(fresh);
     setActiveSetNumber(1);
     setLastSetRun(null);
   }, []);
 
-  if (screen === 'splash') {
-    return (
-      <>
-        <SplashScreen onComplete={handleSplashComplete} />
-        <OfflineBanner />
-      </>
-    );
-  }
+  const showChromeHeader =
+    screen !== 'splash' && screen !== 'onboarding' && screen !== 'playing';
 
-  if (screen === 'onboarding') {
-    return (
-      <>
+  return (
+    <div className="min-h-app-viewport bg-[#090909] text-white flex flex-col">
+      {/* Mounted ONCE at root so normal navigation never unmounts or re-triggers the 8s offline toast */}
+      <OfflineToast />
+
+      {screen === 'splash' && <SplashScreen onComplete={handleSplashComplete} />}
+
+      {screen === 'onboarding' && (
         <OnboardingScreen
           initialDifficulty={settings.selectedDifficulty}
           initialDisplayName={stats.profile.displayName}
           onComplete={handleOnboardingComplete}
         />
-        <OfflineBanner />
-      </>
-    );
-  }
+      )}
 
-  if (screen === 'playing') {
-    return (
-      <>
+      {screen === 'playing' && (
         <GameArena
           key={gameKey}
           difficulty={settings.selectedDifficulty}
@@ -306,182 +430,223 @@ export function App() {
           inputMode={settings.inputMode}
           soundEnabled={settings.soundEnabled}
           hapticsEnabled={settings.hapticsEnabled}
+          resumedSession={activeResumeSession}
           onToggleSound={() =>
             handleUpdateSettings({ soundEnabled: !settings.soundEnabled })
           }
-          onExitToMap={() =>
-            setScreen(difficultyToMapScreen(settings.selectedDifficulty))
-          }
+          onPauseAndLeave={handlePauseAndLeaveGame}
+          onDiscardAndExit={handleDiscardAndExitGame}
+          onRegisterPauseCapture={handleRegisterPauseCapture}
           onCommitSetResult={handleCommitSetResult}
           onFinishSet={handleFinishSet}
         />
-        <OfflineBanner />
-      </>
-    );
-  }
+      )}
 
-  return (
-    <div className="min-h-app-viewport bg-[#090909] text-white flex flex-col">
-      <Header currentScreen={screen} onNavigate={(next) => setScreen(next)} />
+      {showChromeHeader && (
+        <>
+          <Header currentScreen={screen} onNavigate={(next) => setScreen(next)} />
 
-      <main className="flex-1">
-        {screen === 'home' && (
-          <HomeHub
-            selectedDifficulty={settings.selectedDifficulty}
-            stats={stats}
-            onSelectDifficulty={(d: Difficulty) =>
-              handleUpdateSettings({ selectedDifficulty: d })
-            }
-            onOpenProgressionMap={handleOpenProgressionMap}
-            onLaunchSetIntro={handleLaunchSetIntro}
-            onNavigate={(next) => setScreen(next)}
-          />
-        )}
-
-        {screen === 'difficulty_select' && (
-          <DifficultySelectScreen
-            selectedDifficulty={settings.selectedDifficulty}
-            stats={stats}
-            onSelectDifficultyMap={handleOpenProgressionMap}
-            onQuickLaunchNextSet={handleLaunchSetIntro}
-          />
-        )}
-
-        {screen === 'set_intro' && (
-          <SetIntroScreen
-            difficulty={settings.selectedDifficulty}
-            setNumber={activeSetNumber}
-            operation={settings.operation}
-            inputMode={settings.inputMode}
-            existingRecord={
-              stats.completedSets[settings.selectedDifficulty]?.[activeSetNumber]
-            }
-            onChangeOperation={(op: Operation) =>
-              handleUpdateSettings({ operation: op })
-            }
-            onChangeInputMode={(mode: InputMode) =>
-              handleUpdateSettings({ inputMode: mode })
-            }
-            onStartSet={handleStartActiveSet}
-            onBackToMap={() =>
-              setScreen(difficultyToMapScreen(settings.selectedDifficulty))
-            }
-          />
-        )}
-
-        <Suspense
-          fallback={
-            <div className="max-w-5xl mx-auto app-page-container">
-              <div className="h-48 rounded-[20px] bg-[#171717] border border-[#333333]" />
+          {pausedSession && (
+            <div className="w-full bg-[#171717] border-b border-[#F6D928]/40 px-3.5 min-[360px]:px-5 py-2.5">
+              <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 text-xs min-w-0">
+                  <Pause
+                    className="w-3.5 h-3.5 text-[#F6D928] shrink-0"
+                    aria-hidden="true"
+                  />
+                  <span className="text-white font-semibold truncate">
+                    Paused: {DIFFICULTY_CONFIGS[pausedSession.difficulty].label} Set #
+                    {pausedSession.setNumber} · Q{pausedSession.questionIndex + 1}/
+                    {QUESTIONS_PER_SET} ·{' '}
+                    <span className="font-mono text-[#F6D928] tabular-nums">
+                      {(pausedSession.remainingMs / 1000).toFixed(1)}s left
+                    </span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleResumePausedSet}
+                    className="min-h-[44px] px-3.5 py-2 rounded-[10px] bg-[#F6D928] text-[#090909] font-bold text-xs inline-flex items-center gap-1.5 hover:brightness-105 transition-all focus-visible:outline-2 focus-visible:outline-white"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" aria-hidden="true" />
+                    <span>Resume Game</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDiscardPausedSession}
+                    aria-label="Discard paused game"
+                    className="min-h-[44px] min-w-[44px] rounded-[10px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-[#A1A1A1] hover:text-white flex items-center justify-center transition-colors"
+                  >
+                    <X className="w-4 h-4" aria-hidden="true" />
+                  </button>
+                </div>
+              </div>
             </div>
-          }
-        >
-          {(screen === 'progression_easy' ||
-            screen === 'progression_normal' ||
-            screen === 'progression_hard') && (
-            <ProgressionMapScreen
-              difficulty={
-                screen === 'progression_easy'
-                  ? 'easy'
-                  : screen === 'progression_normal'
-                    ? 'normal'
-                    : 'hard'
-              }
-              stats={stats}
-              onSwitchDifficulty={handleOpenProgressionMap}
-              onSelectSet={handleLaunchSetIntro}
-              onBackToJourneys={() => setScreen('difficulty_select')}
-            />
           )}
 
-          {screen === 'set_complete' && lastSetRun && (
-            <SetCompletionScreen
-              outcome={lastSetRun.outcome}
-              operation={settings.operation}
-              results={lastSetRun.results}
-              totalCoins={stats.coins}
-              onNextSet={() => {
-                const nextSet = Math.min(
-                  SETS_PER_DIFFICULTY,
-                  lastSetRun.outcome.setNumber + 1,
-                );
-                handleLaunchSetIntro(lastSetRun.outcome.difficulty, nextSet);
-              }}
-              onReplaySet={() =>
-                handleLaunchSetIntro(
-                  lastSetRun.outcome.difficulty,
-                  lastSetRun.outcome.setNumber,
-                )
-              }
-              onOpenProgressionMap={() =>
-                handleOpenProgressionMap(lastSetRun.outcome.difficulty)
-              }
-              onOpenCoinRewards={() => setScreen('coin_rewards')}
-              onOpenMathHero={() => setScreen('math_hero')}
-            />
-          )}
+          <main className="flex-1">
+            {screen === 'home' && (
+              <HomeHub
+                selectedDifficulty={settings.selectedDifficulty}
+                stats={stats}
+                onSelectDifficulty={(d: Difficulty) =>
+                  handleUpdateSettings({ selectedDifficulty: d })
+                }
+                onOpenProgressionMap={handleOpenProgressionMap}
+                onLaunchSetIntro={handleLaunchSetIntro}
+                onNavigate={(next) => setScreen(next)}
+              />
+            )}
 
-          {screen === 'set_failed' && lastSetRun && (
-            <FailedSetScreen
-              outcome={lastSetRun.outcome}
-              operation={settings.operation}
-              results={lastSetRun.results}
-              onReplaySet={() =>
-                handleLaunchSetIntro(
-                  lastSetRun.outcome.difficulty,
-                  lastSetRun.outcome.setNumber,
-                )
-              }
-              onOpenProgressionMap={() =>
-                handleOpenProgressionMap(lastSetRun.outcome.difficulty)
-              }
-              onOpenTricks={() => setScreen('tricks')}
-            />
-          )}
+            {screen === 'difficulty_select' && (
+              <DifficultySelectScreen
+                selectedDifficulty={settings.selectedDifficulty}
+                stats={stats}
+                onSelectDifficultyMap={handleOpenProgressionMap}
+                onQuickLaunchNextSet={handleLaunchSetIntro}
+              />
+            )}
 
-          {screen === 'coin_rewards' && (
-            <CoinRewardsScreen
-              stats={stats}
-              onLaunchNextSet={handleLaunchSetIntro}
-              onOpenProgressionMap={handleOpenProgressionMap}
-            />
-          )}
+            {screen === 'set_intro' && (
+              <SetIntroScreen
+                difficulty={settings.selectedDifficulty}
+                setNumber={activeSetNumber}
+                operation={settings.operation}
+                inputMode={settings.inputMode}
+                existingRecord={
+                  stats.completedSets[settings.selectedDifficulty]?.[activeSetNumber]
+                }
+                pausedSession={pausedSession}
+                onChangeOperation={(op: Operation) =>
+                  handleUpdateSettings({ operation: op })
+                }
+                onChangeInputMode={(mode: InputMode) =>
+                  handleUpdateSettings({ inputMode: mode })
+                }
+                onStartSet={handleStartActiveSet}
+                onResumePausedSet={handleResumePausedSet}
+                onBackToMap={() =>
+                  setScreen(difficultyToMapScreen(settings.selectedDifficulty))
+                }
+              />
+            )}
 
-          {screen === 'achievements' && <AchievementsScreen stats={stats} />}
+            {(screen === 'progression_easy' ||
+              screen === 'progression_normal' ||
+              screen === 'progression_hard') && (
+              <ProgressionMapScreen
+                difficulty={
+                  screen === 'progression_easy'
+                    ? 'easy'
+                    : screen === 'progression_normal'
+                      ? 'normal'
+                      : 'hard'
+                }
+                stats={stats}
+                onSwitchDifficulty={handleOpenProgressionMap}
+                onSelectSet={handleLaunchSetIntro}
+                onBackToJourneys={() => setScreen('difficulty_select')}
+              />
+            )}
 
-          {screen === 'math_hero' && (
-            <MathHeroScreen
-              stats={stats}
-              onLaunchNextSet={handleLaunchSetIntro}
-              onOpenProgressionMap={handleOpenProgressionMap}
-            />
-          )}
+            {screen === 'set_complete' && lastSetRun && (
+              <SetCompletionScreen
+                outcome={lastSetRun.outcome}
+                operation={settings.operation}
+                results={lastSetRun.results}
+                totalCoins={stats.coins}
+                onNextSet={() => {
+                  const nextSet = Math.min(
+                    SETS_PER_DIFFICULTY,
+                    lastSetRun.outcome.setNumber + 1,
+                  );
+                  handleLaunchSetIntro(lastSetRun.outcome.difficulty, nextSet);
+                }}
+                onReplaySet={() =>
+                  handleLaunchSetIntro(
+                    lastSetRun.outcome.difficulty,
+                    lastSetRun.outcome.setNumber,
+                  )
+                }
+                onOpenProgressionMap={() =>
+                  handleOpenProgressionMap(lastSetRun.outcome.difficulty)
+                }
+                onOpenCoinRewards={() => setScreen('coin_rewards')}
+                onOpenMathHero={() => setScreen('math_hero')}
+              />
+            )}
 
-          {screen === 'profile' && (
-            <ProfileScreen
-              stats={stats}
-              onUpdateProfile={handleUpdateProfile}
-            />
-          )}
+            {screen === 'set_failed' && lastSetRun && (
+              <FailedSetScreen
+                outcome={lastSetRun.outcome}
+                operation={settings.operation}
+                results={lastSetRun.results}
+                onReplaySet={() =>
+                  handleLaunchSetIntro(
+                    lastSetRun.outcome.difficulty,
+                    lastSetRun.outcome.setNumber,
+                  )
+                }
+                onOpenProgressionMap={() =>
+                  handleOpenProgressionMap(lastSetRun.outcome.difficulty)
+                }
+                onOpenTricks={() => setScreen('tricks')}
+              />
+            )}
 
-          {screen === 'settings' && (
-            <SettingsScreen
-              settings={settings}
-              performanceTier={performanceTier}
-              onUpdateSettings={handleUpdateSettings}
-              onReplayOnboarding={() => setScreen('onboarding')}
-              onReplaySplash={() => setScreen('splash')}
-              onResetAllProgress={handleResetAllProgress}
-            />
-          )}
+            <OfflineChunkErrorBoundary onReturnHome={() => setScreen('home')}>
+              <Suspense
+                fallback={
+                  <div className="max-w-5xl mx-auto app-page-container">
+                    <div className="h-48 rounded-[20px] bg-[#171717] border border-[#333333]" />
+                  </div>
+                }
+              >
+                {screen === 'coin_rewards' && (
+                  <CoinRewardsScreen
+                    stats={stats}
+                    onLaunchNextSet={handleLaunchSetIntro}
+                    onOpenProgressionMap={handleOpenProgressionMap}
+                  />
+                )}
 
-          {screen === 'tricks' && (
-            <TricksLibrary onPracticeTopic={handlePracticeTopicFromTricks} />
-          )}
-        </Suspense>
-      </main>
+                {screen === 'achievements' && <AchievementsScreen stats={stats} />}
 
-      <OfflineBanner />
+                {screen === 'math_hero' && (
+                  <MathHeroScreen
+                    stats={stats}
+                    onLaunchNextSet={handleLaunchSetIntro}
+                    onOpenProgressionMap={handleOpenProgressionMap}
+                  />
+                )}
+
+                {screen === 'profile' && (
+                  <ProfileScreen
+                    stats={stats}
+                    onUpdateProfile={handleUpdateProfile}
+                  />
+                )}
+
+                {screen === 'settings' && (
+                  <SettingsScreen
+                    settings={settings}
+                    performanceTier={performanceTier}
+                    onUpdateSettings={handleUpdateSettings}
+                    onReplayOnboarding={() => setScreen('onboarding')}
+                    onReplaySplash={() => setScreen('splash')}
+                    onResetAllProgress={handleResetAllProgress}
+                  />
+                )}
+
+                {screen === 'tricks' && (
+                  <TricksLibrary onPracticeTopic={handlePracticeTopicFromTricks} />
+                )}
+              </Suspense>
+            </OfflineChunkErrorBoundary>
+          </main>
+        </>
+      )}
     </div>
   );
 }

@@ -5,6 +5,7 @@ import {
   Keyboard,
   LayoutGrid,
   Play,
+  RotateCcw,
   ShieldAlert,
   Timer,
 } from 'lucide-react';
@@ -14,6 +15,7 @@ import {
   Operation,
   SetProgressRecord,
 } from '../types/math';
+import { PausedGameSession } from '../utils/activeSessionStorage';
 import {
   COINS_PER_COMPLETED_SET,
   DIFFICULTY_CONFIGS,
@@ -30,9 +32,11 @@ interface SetIntroScreenProps {
   operation: Operation;
   inputMode: InputMode;
   existingRecord?: SetProgressRecord;
+  pausedSession?: PausedGameSession | null;
   onChangeOperation: (op: Operation) => void;
   onChangeInputMode: (mode: InputMode) => void;
   onStartSet: () => void;
+  onResumePausedSet?: () => void;
   onBackToMap: () => void;
 }
 
@@ -52,13 +56,21 @@ export function SetIntroScreen({
   operation,
   inputMode,
   existingRecord,
+  pausedSession,
   onChangeOperation,
   onChangeInputMode,
   onStartSet,
+  onResumePausedSet,
   onBackToMap,
 }: SetIntroScreenProps) {
   const config = DIFFICULTY_CONFIGS[difficulty];
   const isReplay = Boolean(existingRecord?.completed);
+  const canResumeThisSet = Boolean(
+    pausedSession &&
+      onResumePausedSet &&
+      pausedSession.difficulty === difficulty &&
+      pausedSession.setNumber === setNumber,
+  );
 
   return (
     <div className="max-w-3xl mx-auto app-page-container flex flex-col gap-6 animate-surface-enter">
@@ -250,17 +262,41 @@ export function SetIntroScreen({
           </span>
         </div>
 
-        {/* Primary Launch Button */}
-        <button
-          type="button"
-          onClick={onStartSet}
-          className="min-h-[54px] w-full px-6 py-3.5 rounded-[14px] bg-[#F6D928] text-[#090909] font-bold text-base inline-flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.98] transition-all focus-visible:outline-2 focus-visible:outline-white"
-        >
-          <Play className="w-4 h-4 fill-current" aria-hidden="true" />
-          <span>
-            Begin {config.label} Set #{setNumber} ({QUESTIONS_PER_SET} Questions)
-          </span>
-        </button>
+        {/* Primary Launch / Resume Controls */}
+        {canResumeThisSet && pausedSession && onResumePausedSet ? (
+          <div className="flex flex-col sm:flex-row items-stretch gap-3">
+            <button
+              type="button"
+              onClick={onResumePausedSet}
+              className="flex-1 min-h-[54px] px-6 py-3.5 rounded-[14px] bg-[#F6D928] text-[#090909] font-bold text-base inline-flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.98] transition-all focus-visible:outline-2 focus-visible:outline-white"
+            >
+              <Play className="w-4 h-4 fill-current shrink-0" aria-hidden="true" />
+              <span>
+                Resume Set #{setNumber} (Q{pausedSession.questionIndex + 1}/
+                {QUESTIONS_PER_SET} · {(pausedSession.remainingMs / 1000).toFixed(1)}s left)
+              </span>
+            </button>
+            <button
+              type="button"
+              onClick={onStartSet}
+              className="min-h-[54px] px-5 py-3.5 rounded-[14px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white font-semibold text-sm inline-flex items-center justify-center gap-2 whitespace-nowrap shrink-0 transition-colors focus-visible:outline-2 focus-visible:outline-[#F6D928]"
+            >
+              <RotateCcw className="w-4 h-4 shrink-0" aria-hidden="true" />
+              <span>Restart Set</span>
+            </button>
+          </div>
+        ) : (
+          <button
+            type="button"
+            onClick={onStartSet}
+            className="min-h-[54px] w-full px-6 py-3.5 rounded-[14px] bg-[#F6D928] text-[#090909] font-bold text-base inline-flex items-center justify-center gap-2 hover:brightness-105 active:scale-[0.98] transition-all focus-visible:outline-2 focus-visible:outline-white"
+          >
+            <Play className="w-4 h-4 fill-current" aria-hidden="true" />
+            <span>
+              Begin {config.label} Set #{setNumber} ({QUESTIONS_PER_SET} Questions)
+            </span>
+          </button>
+        )}
       </section>
     </div>
   );

@@ -5,6 +5,7 @@ import {
   Check,
   Clock,
   Delete,
+  Pause,
   Timer,
   Volume2,
   VolumeX,
@@ -19,6 +20,11 @@ import {
   QuestionResult,
 } from '../types/math';
 import {
+  PausedGameSession,
+  clearActiveSession,
+  saveActiveSession,
+} from '../utils/activeSessionStorage';
+import {
   DIFFICULTY_CONFIGS,
   MIN_CORRECT_TO_PASS,
   OPERATION_LABELS,
@@ -27,6 +33,7 @@ import {
   evaluateNumericAnswer,
   generateSetChallenges,
 } from '../utils/challengeEngine';
+import { MonotonicQuestionTimer } from '../utils/questionTimer';
 import { soundEngine } from '../utils/sound';
 
 interface GameArenaProps {
@@ -36,8 +43,13 @@ interface GameArenaProps {
   inputMode: InputMode;
   soundEnabled: boolean;
   hapticsEnabled: boolean;
+  resumedSession?: PausedGameSession | null;
   onToggleSound: () => void;
-  onExitToMap: () => void;
+  onPauseAndLeave: (snapshot: PausedGameSession) => void;
+  onDiscardAndExit: () => void;
+  onRegisterPauseCapture?: (
+    captureFn: (() => PausedGameSession | null) | null,
+  ) => void;
   onCommitSetResult: (
     attemptId: string,
     results: QuestionResult[],
@@ -77,71 +89,120 @@ export function GameArena({
   inputMode,
   soundEnabled,
   hapticsEnabled,
+  resumedSession,
   onToggleSound,
-  onExitToMap,
+  onPauseAndLeave,
+  onDiscardAndExit,
+  onRegisterPauseCapture,
   onCommitSetResult,
   onFinishSet,
 }: GameArenaProps) {
   const config = DIFFICULTY_CONFIGS[difficulty];
   const timeLimitMs = config.timeLimitSec * 1000;
-  const initialSecondsText = `${config.timeLimitSec.toFixed(1)}s`;
+
+  const hasValidResume = Boolean(
+    resumedSession &&
+      resumedSession.difficulty === difficulty &&
+      resumedSession.setNumber === setNumber &&
+      resumedSession.challenges.length === QUESTIONS_PER_SET &&
+      resumedSession.questionIndex < QUESTIONS_PER_SET,
+  );
+
+  const initialRemainingMs = hasValidResume
+    ? Math.max(100, Math.min(timeLimitMs, resumedSession!.remainingMs))
+    : timeLimitMs;
+  const initialSecondsText = `${(initialRemainingMs / 1000).toFixed(1)}s`;
 
   // Unique idempotent attempt identifier for this 20-question run
   const attemptIdRef = useRef<string>(
-    `attempt-${difficulty}-s${setNumber}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+    hasValidResume
+      ? resumedSession!.attemptId
+      : `attempt-${difficulty}-s${setNumber}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
   );
 
-  // Generate the 20-question set once on mount
+  // Preserve exact 20-question set when resuming, or generate once on fresh mount
   const attemptSeedRef = useRef<number>(Math.floor(Math.random() * 10000));
   const setChallenges = useMemo<Challenge[]>(
     () =>
-      generateSetChallenges(
-        difficulty,
-        setNumber,
-        operation,
-        attemptSeedRef.current,
-      ),
+      hasValidResume
+        ? resumedSession!.challenges
+        : generateSetChallenges(
+            difficulty,
+            setNumber,
+            operation,
+            attemptSeedRef.current,
+          ),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     [difficulty, setNumber, operation],
   );
 
-  const [questionIndex, setQuestionIndex] = useState(0);
-  const [score, setScore] = useState(0);
-  const [streak, setStreak] = useState(0);
-  const [bestStreak, setBestStreak] = useState(0);
-  const [results, setResults] = useState<QuestionResult[]>([]);
+  const [questionIndex, setQuestionIndex] = useState(
+    hasValidResume ? resumedSession!.questionIndex : 0,
+  );
+  const [score, setScore] = useState(hasValidResume ? resumedSession!.score : 0);
+  const [streak, setStreak] = useState(hasValidResume ? resumedSession!.streak : 0);
+  const [bestStreak, setBestStreak] = useState(
+    hasValidResume ? resumedSession!.bestStreak : 0,
+  );
+  const [results, setResults] = useState<QuestionResult[]>(
+    hasValidResume ? resumedSession!.results : [],
+  );
   const [keypadValue, setKeypadValue] = useState('');
   const [feedback, setFeedback] = useState<ActiveFeedback>(INITIAL_FEEDBACK);
   const [showExitModal, setShowExitModal] = useState(false);
 
   // Urgent state only transitions once per question (when remaining <= 2.5s)
   // avoiding 60fps full-tree React re-renders on low-end mobile devices (e.g. OPPO A55).
-  const [isUrgent, setIsUrgent] = useState(false);
-  const isUrgentRef = useRef(false);
+  const [isUrgent, setIsUrgent] = useState(initialRemainingMs <= 2500);
+  const isUrgentRef = useRef(initialRemainingMs <= 2500);
 
   // Direct DOM refs for GPU-composited timer bar and 10Hz tabular text updates
   const timerBarRef = useRef<HTMLDivElement | null>(null);
   const timerTextRef = useRef<HTMLSpanElement | null>(null);
   const lastRenderedTenthsRef = useRef<string>(initialSecondsText);
 
-  const questionStartRef = useRef<number>(performance.now());
-  const pausedAtRef = useRef<number | null>(null);
+  // Lifecycle & single-timer guards
+  const isMountedRef = useRef(true);
   const lockedRef = useRef(false);
+  const showExitModalRef = useRef(false);
+  const feedbackStatusRef = useRef<FeedbackStatus>('idle');
   const advanceTimerRef = useRef<number | null>(null);
   const lastUrgentTickSecRef = useRef<number | null>(null);
+  const timerRef = useRef<MonotonicQuestionTimer | null>(null);
+  const remainingMsRef = useRef<number>(initialRemainingMs);
+  const isFirstQuestionMountRef = useRef(true);
+
+  // Latest state mirror ref for synchronous pause snapshot capture (visibilitychange/pagehide/popstate)
+  const latestStateRef = useRef({
+    questionIndex,
+    score,
+    streak,
+    bestStreak,
+    results,
+  });
+  latestStateRef.current = {
+    questionIndex,
+    score,
+    streak,
+    bestStreak,
+    results,
+  };
+  showExitModalRef.current = showExitModal;
+  feedbackStatusRef.current = feedback.status;
 
   const challenge = setChallenges[questionIndex] ?? setChallenges[0];
 
-  useEffect(() => {
-    return () => {
-      if (advanceTimerRef.current !== null) {
-        window.clearTimeout(advanceTimerRef.current);
-      }
-    };
-  }, []);
+  const pendingAdvanceRef = useRef<{
+    nextResults: QuestionResult[];
+    nextScore: number;
+    nextBestStreak: number;
+    nextStreak: number;
+  } | null>(null);
 
   const syncTimerDom = useCallback(
     (remainingMs: number) => {
       const clamped = Math.max(0, Math.min(timeLimitMs, remainingMs));
+      remainingMsRef.current = clamped;
       const ratio = timeLimitMs > 0 ? clamped / timeLimitMs : 0;
 
       if (timerBarRef.current) {
@@ -160,6 +221,73 @@ export function GameArena({
     [timeLimitMs],
   );
 
+  const buildPausedSnapshot = useCallback((): PausedGameSession | null => {
+    // Pause active timer first so remainingMs is frozen and exact
+    const frozenRemaining = timerRef.current
+      ? timerRef.current.pause()
+      : remainingMsRef.current;
+
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+
+    // If paused during post-answer feedback delay, preserve the next unanswered question with full time
+    if (pendingAdvanceRef.current) {
+      const { nextResults, nextScore, nextBestStreak, nextStreak } =
+        pendingAdvanceRef.current;
+      if (nextResults.length >= QUESTIONS_PER_SET) {
+        clearActiveSession();
+        return null;
+      }
+      return {
+        attemptId: attemptIdRef.current,
+        difficulty,
+        setNumber,
+        operation,
+        inputMode,
+        challenges: setChallenges,
+        questionIndex: nextResults.length,
+        score: nextScore,
+        streak: nextStreak,
+        bestStreak: nextBestStreak,
+        results: nextResults,
+        remainingMs: timeLimitMs,
+        savedAt: Date.now(),
+      };
+    }
+
+    const snap = latestStateRef.current;
+    if (snap.results.length >= QUESTIONS_PER_SET || snap.questionIndex >= QUESTIONS_PER_SET) {
+      clearActiveSession();
+      return null;
+    }
+
+    return {
+      attemptId: attemptIdRef.current,
+      difficulty,
+      setNumber,
+      operation,
+      inputMode,
+      challenges: setChallenges,
+      questionIndex: snap.questionIndex,
+      score: snap.score,
+      streak: snap.streak,
+      bestStreak: snap.bestStreak,
+      results: snap.results,
+      remainingMs: Math.max(100, Math.round(frozenRemaining)),
+      savedAt: Date.now(),
+    };
+  }, [difficulty, inputMode, operation, setChallenges, setNumber, timeLimitMs]);
+
+  // Register synchronous pause-capture callback for parent route/popstate navigation
+  useEffect(() => {
+    onRegisterPauseCapture?.(buildPausedSnapshot);
+    return () => {
+      onRegisterPauseCapture?.(null);
+    };
+  }, [buildPausedSnapshot, onRegisterPauseCapture]);
+
   const triggerHaptic = useCallback(
     (pattern: number | number[]) => {
       if (!hapticsEnabled) return;
@@ -174,20 +302,17 @@ export function GameArena({
     [hapticsEnabled],
   );
 
-  const pendingAdvanceRef = useRef<{
-    nextResults: QuestionResult[];
-    nextScore: number;
-    nextBestStreak: number;
-  } | null>(null);
-
   const advanceToNextQuestion = useCallback(
     (
       nextResults: QuestionResult[],
       nextScore: number,
       nextBestStreak: number,
     ) => {
+      if (!isMountedRef.current) return;
       pendingAdvanceRef.current = null;
       if (nextResults.length >= QUESTIONS_PER_SET) {
+        timerRef.current?.stop();
+        clearActiveSession();
         soundEngine.complete();
         onFinishSet(
           attemptIdRef.current,
@@ -203,8 +328,8 @@ export function GameArena({
       setFeedback(INITIAL_FEEDBACK);
       isUrgentRef.current = false;
       setIsUrgent(false);
-      questionStartRef.current = performance.now();
       lastUrgentTickSecRef.current = null;
+      remainingMsRef.current = timeLimitMs;
       syncTimerDom(timeLimitMs);
       lockedRef.current = false;
     },
@@ -213,20 +338,26 @@ export function GameArena({
 
   const handleAnswerSubmit = useCallback(
     (rawSubmitted: number | string | null, isTimeout = false) => {
-      // Prevent duplicate submission from rapid taps, keyboard repeats, or race with timer expiration
-      if (lockedRef.current) return;
+      // Prevent duplicate submission or stale submission after unmount/navigation
+      if (!isMountedRef.current || lockedRef.current) return;
       lockedRef.current = true;
 
-      const now = performance.now();
+      // Stop countdown immediately on answer submission or timeout
+      const remainingAtStop = timerRef.current
+        ? timerRef.current.stop()
+        : remainingMsRef.current;
+
       const elapsed = isTimeout
         ? timeLimitMs
         : Math.min(
             timeLimitMs,
-            Math.max(80, Math.round(now - questionStartRef.current)),
+            Math.max(80, Math.round(timeLimitMs - remainingAtStop)),
           );
 
       if (isTimeout) {
         syncTimerDom(0);
+      } else {
+        syncTimerDom(remainingAtStop);
       }
 
       const numericSubmitted =
@@ -295,18 +426,42 @@ export function GameArena({
       // Immediately persist on the final question so a browser refresh during the
       // feedback transition never loses completion, unlocking, or the +5 coin reward.
       if (nextResults.length >= QUESTIONS_PER_SET) {
+        clearActiveSession();
         onCommitSetResult(
           attemptIdRef.current,
           nextResults,
           nextScore,
           nextBestStreak,
         );
+      } else {
+        // Persist in-progress checkpoint for the next question in case the app reloads offline
+        saveActiveSession({
+          attemptId: attemptIdRef.current,
+          difficulty,
+          setNumber,
+          operation,
+          inputMode,
+          challenges: setChallenges,
+          questionIndex: nextResults.length,
+          score: nextScore,
+          streak: nextStreak,
+          bestStreak: nextBestStreak,
+          results: nextResults,
+          remainingMs: timeLimitMs,
+          savedAt: Date.now(),
+        });
       }
 
-      pendingAdvanceRef.current = { nextResults, nextScore, nextBestStreak };
+      pendingAdvanceRef.current = {
+        nextResults,
+        nextScore,
+        nextBestStreak,
+        nextStreak,
+      };
       const delayMs = isCorrect ? 600 : 1350;
       advanceTimerRef.current = window.setTimeout(() => {
         advanceTimerRef.current = null;
+        if (!isMountedRef.current) return;
         advanceToNextQuestion(nextResults, nextScore, nextBestStreak);
       }, delayMs);
     },
@@ -315,9 +470,13 @@ export function GameArena({
       bestStreak,
       challenge,
       difficulty,
+      inputMode,
       onCommitSetResult,
+      operation,
       results,
       score,
+      setChallenges,
+      setNumber,
       streak,
       syncTimerDom,
       timeLimitMs,
@@ -325,10 +484,141 @@ export function GameArena({
     ],
   );
 
+  // Ref mirror of latest submit handler so the single monotonic timer never recreates loops mid-question
+  const handleAnswerSubmitRef = useRef(handleAnswerSubmit);
+  handleAnswerSubmitRef.current = handleAnswerSubmit;
+
+  // Create and manage the single MonotonicQuestionTimer for each questionIndex
+  useEffect(() => {
+    const startRemaining = isFirstQuestionMountRef.current
+      ? initialRemainingMs
+      : timeLimitMs;
+    isFirstQuestionMountRef.current = false;
+
+    const timer = new MonotonicQuestionTimer({
+      durationMs: timeLimitMs,
+      initialRemainingMs: startRemaining,
+      onTick: (remaining) => {
+        if (!isMountedRef.current) return;
+        syncTimerDom(remaining);
+
+        if (remaining <= 2500 && !isUrgentRef.current) {
+          isUrgentRef.current = true;
+          setIsUrgent(true);
+        }
+
+        const wholeSecLeft = Math.ceil(remaining / 1000);
+        if (
+          remaining > 0 &&
+          remaining <= 2500 &&
+          lastUrgentTickSecRef.current !== wholeSecLeft
+        ) {
+          lastUrgentTickSecRef.current = wholeSecLeft;
+          soundEngine.tickUrgent();
+        }
+      },
+      onExpire: () => {
+        if (!isMountedRef.current || lockedRef.current) return;
+        handleAnswerSubmitRef.current(null, true);
+      },
+    });
+
+    timerRef.current = timer;
+    syncTimerDom(startRemaining);
+
+    // Only start ticking if the tab is currently visible and exit modal is closed
+    if (
+      typeof document === 'undefined' ||
+      document.visibilityState === 'visible'
+    ) {
+      if (!showExitModalRef.current && feedbackStatusRef.current === 'idle') {
+        timer.start(startRemaining);
+      }
+    } else {
+      // Tab started hidden: hold in paused state with exact startRemaining preserved
+      timer.start(startRemaining);
+      timer.pause();
+    }
+
+    return () => {
+      timer.stop();
+      if (timerRef.current === timer) {
+        timerRef.current = null;
+      }
+    };
+    // Intentionally scoped to questionIndex + timeLimitMs so one timer runs per question
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [questionIndex, timeLimitMs, syncTimerDom]);
+
+  // Browser visibilitychange, pagehide/pageshow, and mobile Page Lifecycle freeze/resume handling
+  useEffect(() => {
+    const pauseForBackground = () => {
+      if (!isMountedRef.current) return;
+      const snapshot = buildPausedSnapshot();
+      if (snapshot) {
+        saveActiveSession(snapshot);
+      }
+    };
+
+    const resumeFromForeground = () => {
+      if (!isMountedRef.current) return;
+      if (typeof document !== 'undefined' && document.visibilityState !== 'visible') {
+        return;
+      }
+      if (showExitModalRef.current) return;
+
+      if (pendingAdvanceRef.current && advanceTimerRef.current === null) {
+        const { nextResults, nextScore, nextBestStreak } = pendingAdvanceRef.current;
+        advanceToNextQuestion(nextResults, nextScore, nextBestStreak);
+        return;
+      }
+
+      if (feedbackStatusRef.current === 'idle' && !lockedRef.current) {
+        timerRef.current?.resume();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.hidden || document.visibilityState === 'hidden') {
+        pauseForBackground();
+      } else {
+        resumeFromForeground();
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('pagehide', pauseForBackground);
+    window.addEventListener('pageshow', resumeFromForeground);
+    document.addEventListener('freeze', pauseForBackground);
+    document.addEventListener('resume', resumeFromForeground);
+
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('pagehide', pauseForBackground);
+      window.removeEventListener('pageshow', resumeFromForeground);
+      document.removeEventListener('freeze', pauseForBackground);
+      document.removeEventListener('resume', resumeFromForeground);
+    };
+  }, [advanceToNextQuestion, buildPausedSnapshot]);
+
+  // Guaranteed cleanup on unmount so zero stale callbacks or background timers can survive
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      timerRef.current?.stop();
+      timerRef.current = null;
+      if (advanceTimerRef.current !== null) {
+        window.clearTimeout(advanceTimerRef.current);
+        advanceTimerRef.current = null;
+      }
+    };
+  }, []);
+
   // Pause both countdown timer and pending transition timeout while exit confirmation dialog is open
   const handleOpenExitModal = useCallback(() => {
     if (showExitModal) return;
-    pausedAtRef.current = performance.now();
+    timerRef.current?.pause();
     if (advanceTimerRef.current !== null) {
       window.clearTimeout(advanceTimerRef.current);
       advanceTimerRef.current = null;
@@ -337,53 +627,38 @@ export function GameArena({
   }, [showExitModal]);
 
   const handleCancelExitModal = useCallback(() => {
-    if (pausedAtRef.current !== null) {
-      const pausedDuration = performance.now() - pausedAtRef.current;
-      questionStartRef.current += pausedDuration;
-      pausedAtRef.current = null;
-    }
     setShowExitModal(false);
     if (pendingAdvanceRef.current) {
       const { nextResults, nextScore, nextBestStreak } = pendingAdvanceRef.current;
       advanceToNextQuestion(nextResults, nextScore, nextBestStreak);
+      return;
+    }
+    if (feedbackStatusRef.current === 'idle' && !lockedRef.current) {
+      timerRef.current?.resume();
     }
   }, [advanceToNextQuestion]);
 
-  // Frame-rate-independent wall-clock RAF timer loop that updates DOM refs directly
-  useEffect(() => {
-    if (feedback.status !== 'idle' || showExitModal) return;
-    let rafId = 0;
+  const handlePauseAndExitClick = useCallback(() => {
+    const snapshot = buildPausedSnapshot();
+    timerRef.current?.stop();
+    if (snapshot) {
+      saveActiveSession(snapshot);
+      onPauseAndLeave(snapshot);
+    } else {
+      clearActiveSession();
+      onDiscardAndExit();
+    }
+  }, [buildPausedSnapshot, onDiscardAndExit, onPauseAndLeave]);
 
-    const tick = (now: number) => {
-      const elapsed = now - questionStartRef.current;
-      const remaining = Math.max(0, timeLimitMs - elapsed);
-      syncTimerDom(remaining);
-
-      if (remaining <= 2500 && !isUrgentRef.current) {
-        isUrgentRef.current = true;
-        setIsUrgent(true);
-      }
-
-      const wholeSecLeft = Math.ceil(remaining / 1000);
-      if (
-        remaining > 0 &&
-        remaining <= 2500 &&
-        lastUrgentTickSecRef.current !== wholeSecLeft
-      ) {
-        lastUrgentTickSecRef.current = wholeSecLeft;
-        soundEngine.tickUrgent();
-      }
-
-      if (remaining <= 0) {
-        handleAnswerSubmit(null, true);
-        return;
-      }
-      rafId = requestAnimationFrame(tick);
-    };
-
-    rafId = requestAnimationFrame(tick);
-    return () => cancelAnimationFrame(rafId);
-  }, [feedback.status, handleAnswerSubmit, showExitModal, syncTimerDom, timeLimitMs]);
+  const handleDiscardExitClick = useCallback(() => {
+    timerRef.current?.stop();
+    if (advanceTimerRef.current !== null) {
+      window.clearTimeout(advanceTimerRef.current);
+      advanceTimerRef.current = null;
+    }
+    clearActiveSession();
+    onDiscardAndExit();
+  }, [onDiscardAndExit]);
 
   // Keyboard bindings for 4-Choice (1-4) and Keypad (0-9, Backspace, Enter)
   useEffect(() => {
@@ -459,7 +734,7 @@ export function GameArena({
       : String(feedback.evaluatedCorrectAnswer ?? '?');
 
   return (
-    <div className="min-h-app-viewport w-full bg-[#090909] text-white flex flex-col justify-between px-3.5 min-[360px]:px-5 py-3.5 sm:py-5 md:py-7">
+    <div className="flex-1 min-h-0 w-full bg-[#090909] text-white flex flex-col justify-between px-3.5 min-[360px]:px-5 py-3.5 sm:py-5 md:py-7">
       {/* Top Gameplay HUD */}
       <header className="max-w-3xl w-full mx-auto flex flex-col gap-3">
         <div className="flex items-center justify-between gap-2 sm:gap-3">
@@ -777,7 +1052,7 @@ export function GameArena({
         </section>
       </div>
 
-      {/* In-App Exit Confirmation Dialog (Replaces browser confirm) */}
+      {/* In-App Pause & Exit Dialog (Replaces browser confirm) */}
       {showExitModal && (
         <div
           className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-5"
@@ -788,36 +1063,50 @@ export function GameArena({
           <div className="w-full max-w-sm rounded-[20px] bg-[#171717] border border-[#333333] p-6 flex flex-col gap-5 animate-surface-enter">
             <div className="flex items-start gap-3">
               <div className="w-10 h-10 rounded-[12px] bg-[#222222] border border-[#333333] flex items-center justify-center shrink-0">
-                <AlertTriangle
+                <Pause
                   className="w-5 h-5 text-[#F6D928]"
                   aria-hidden="true"
                 />
               </div>
               <div className="flex flex-col gap-1">
                 <h2 id="exit-set-title" className="text-lg font-bold text-white">
-                  Leave Set #{setNumber}?
+                  Set #{setNumber} Paused
                 </h2>
                 <p className="text-xs text-[#A1A1A1] leading-relaxed">
-                  You are on question {questionIndex + 1} of {QUESTIONS_PER_SET}. Leaving now will discard this attempt without saving progress.
+                  Question {questionIndex + 1} of {QUESTIONS_PER_SET} ·{' '}
+                  <span className="font-mono text-[#F6D928] font-semibold tabular-nums">
+                    {(remainingMsRef.current / 1000).toFixed(1)}s
+                  </span>{' '}
+                  preserved. Pause and leave to resume from this exact timer later, or discard this attempt.
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-3">
+            <div className="flex flex-col gap-2.5">
               <button
                 type="button"
                 onClick={handleCancelExitModal}
-                className="flex-1 min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] font-bold text-xs"
+                className="w-full min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#F6D928] text-[#090909] font-bold text-xs"
               >
                 Resume Set
               </button>
-              <button
-                type="button"
-                onClick={onExitToMap}
-                className="flex-1 min-h-[46px] px-4 py-2.5 rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#333333] text-white font-semibold text-xs"
-              >
-                Exit to Map
-              </button>
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  onClick={handlePauseAndExitClick}
+                  className="flex-1 min-h-[46px] px-3.5 py-2.5 rounded-[12px] bg-[#222222] hover:bg-[#2C2C2E] border border-[#F6D928]/60 text-white font-semibold text-xs"
+                >
+                  Pause & Leave
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDiscardExitClick}
+                  className="flex-1 min-h-[46px] px-3.5 py-2.5 rounded-[12px] bg-[#171717] hover:bg-[#2C1312] border border-[#333333] hover:border-[#FF453A]/60 text-[#A1A1A1] hover:text-[#FF6961] font-semibold text-xs inline-flex items-center justify-center gap-1.5 transition-colors"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                  <span>Discard</span>
+                </button>
+              </div>
             </div>
           </div>
         </div>

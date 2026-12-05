@@ -12,7 +12,8 @@ export default defineConfig(() => {
       tailwindcss(),
       VitePWA({
         registerType: 'autoUpdate',
-        includeAssets: ['icon.svg', 'apple-touch-icon.png'],
+        injectRegister: null,
+        includeAssets: [],
         manifest: {
           id: '/',
           name: 'Fatafat Math — Think Fast. Think Clear.',
@@ -47,8 +48,31 @@ export default defineConfig(() => {
           ],
         },
         workbox: {
+          skipWaiting: true,
+          clientsClaim: true,
+          cleanupOutdatedCaches: true,
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//],
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: ['**/social-preview.png'],
           runtimeCaching: [
+            {
+              urlPattern: ({ url, request }) =>
+                url.origin === self.location.origin &&
+                (request.destination === 'script' ||
+                  request.destination === 'style'),
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'app-static-assets',
+                expiration: {
+                  maxEntries: 60,
+                  maxAgeSeconds: 60 * 60 * 24 * 30,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
             {
               urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
               handler: 'CacheFirst',
